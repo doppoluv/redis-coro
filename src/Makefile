@@ -1,37 +1,74 @@
 # Флаги
 CFLAGS += -Wall -Wpedantic -fPIC
 CPPFLAGS += -I./include
-LDFLAGS += -ldl -L../install -lconfig -llogger \
+LDFLAGS += -ldl -L../install -llogger -lconfig -lmy_time \
            -Wl,-rpath=\$$ORIGIN:\$$ORIGIN/plugins \
-           -Wl,--export-dynamic
+           -Wl,--export-dynamic 
 
-all: ../install/proxy ../install/liblogger.so ../install/libconfig.a
+# Цели
+all: ../install/proxy ../install/debug_proxy ../install/liblogger.so ../install/libconfig.a ../install/libmy_time.so
 
 # Директории
 ../install:
 	mkdir -p ../install
 
 # Основная программа
-../install/proxy: master.o ../install/libconfig.a ../install/liblogger.so | ../install
-	gcc $< $(LDFLAGS) -o $@
+../install/proxy: master.o ../install/liblogger.so ../install/libconfig.a ../install/libmy_time.so | ../install
+	gcc $< $(LDFLAGS) -o $@ 
 
-master.o: master.c include/master.h include/logger.h include/config.h
+../install/debug_proxy: master.o ../install/liblogger.so ../install/libconfig.a ../install/libmy_time.so | ../install
+	gcc $< $(LDFLAGS) -o $@ 
+
+master.o: master.c include/master.h include/logger.h include/config.h include/my_time.h
 	gcc $(CFLAGS) $(CPPFLAGS) -c $< -o $@
 
 # Логгер
-../install/liblogger.so: logger.o | ../install
-	gcc -shared -o $@ $<
+../install/liblogger.so: logger.o ../install/libmy_time.so | ../install
+	gcc -shared -o $@ $< -L../install -lmy_time -Wl,-rpath,'$$ORIGIN'
 
-logger.o: logger.c include/logger.h
+logger.o: logger.c include/logger.h include/my_time.h
 	gcc $(CFLAGS) $(CPPFLAGS) -c $< -o $@
 
 # Конфиг
-../install/libconfig.a: config.o | ../install
-	ar rcs $@ $<
+../install/libconfig.a: config.o ../install/liblogger.so | ../install
+	ar rcs $@ $< 
 
-config.o: config.c include/config.h
+config.o: config.c include/config.h include/logger.h
 	gcc $(CFLAGS) $(CPPFLAGS) -c $< -o $@
+
+# Время: три версии
+../install/libmy_time_default.so: my_time.o | ../install
+	gcc -shared -o $@ $<
+
+../install/libmy_time_syscall.so: my_time_syscall.o | ../install
+	gcc -shared -o $@ $<
+
+../install/libmy_time_asm.so: my_time_asm.o | ../install
+	gcc -shared -o $@ $<
+
+my_time.o: my_time.c include/my_time.h
+	gcc $(CFLAGS) $(CPPFLAGS) -c $< -o $@
+
+my_time_syscall.o: my_time_syscall.c include/my_time.h
+	gcc $(CFLAGS) $(CPPFLAGS) -c $< -o $@
+
+my_time_asm.o: my_time_asm.c include/my_time.h
+	gcc $(CFLAGS) $(CPPFLAGS) -c $< -o $@
+
+# Создание libmy_time.so
+../install/libmy_time.so: ../install/libmy_time_default.so | ../install
+	ln -sf libmy_time_default.so $@
+
+# Переключение версий библиотеки
+switch-to-default: ../install/libmy_time_default.so
+	ln -sf libmy_time_default.so ../install/libmy_time.so
+
+switch-to-syscall: ../install/libmy_time_syscall.so
+	ln -sf libmy_time_syscall.so ../install/libmy_time.so
+
+switch-to-asm: ../install/libmy_time_asm.so
+	ln -sf libmy_time_asm.so ../install/libmy_time.so
 
 # Очистка
 clean:
-	rm -rf *.o ../install/proxy ../install/liblogger.so ../install/libconfig.a
+	rm -rf *.o ../install/proxy ../install/debug_proxy ../install/liblogger.so ../install/libconfig.a ../install/libmy_time*.so

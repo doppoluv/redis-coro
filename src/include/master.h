@@ -21,4 +21,11 @@ union FuncConverter {
     logger_fini_t logger_fini;
 };
 
+typedef struct {
+    void* handle;
+    void_func_t init;
+    void_func_t fini;
+    name_func_t name;
+} Plugin;
+
 #endif // MASTER_H
