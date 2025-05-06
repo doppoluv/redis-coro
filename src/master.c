@@ -177,11 +177,15 @@ int main(int argc, char* argv[]) {
             token = strtok(NULL, ",");
         }
         free(plugins_copy);
+    } else if (is_default_variables == 0 && plugin_count == 0) {
+        write_log(FILESTREAM, LOG_FATAL, __FILE__, __LINE__, "No plugins loaded");
     } else if (is_default_variables == 1) {
         load_plugin("greeting.so", plugins, &plugin_count);
     }
 
-    executor_start_hook();
+    if (executor_start_hook) {
+        executor_start_hook();
+    }
 
     for (int i = 0; i < plugin_count; i++) {
         printf("Выгружаем плагин...\n");
