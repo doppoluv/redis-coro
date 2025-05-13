@@ -24,11 +24,15 @@ Hook executor_start_hook = NULL;
 static void load_plugin(const char* plugin_name, Plugin* plugins, int* plugin_count) {
     void *handle = dlopen(plugin_name, RTLD_LAZY);
     if (!handle) {
-        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, 
-                 "Library couldn't be opened.\n\
-                 \tLibrary's path is %s\n\
-                 \tdlopen: %s\n\
-                 \tcheck plugins folder or rename library\n", plugin_name, dlerror());
+        // write_log(STDOUT, LOG_ERROR, __FILE__, __LINE__, 
+        //          "Library couldn't be opened.\n\
+        //          \tLibrary's path is %s\n\
+        //          \tdlopen: %s\n\
+        //          \tcheck plugins folder or rename library\n", plugin_name, dlerror());
+        printf("Library couldn't be opened.\n\
+                \tLibrary's path is %s\n\
+                \tdlopen: %s\n\
+                \tcheck plugins folder or rename library\n", plugin_name, dlerror());
         return;
     }
 
@@ -37,10 +41,13 @@ static void load_plugin(const char* plugin_name, Plugin* plugins, int* plugin_co
     convert.obj = dlsym(handle, "init");
     void_func_t init = convert.func;
     if (!init) {
-        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, 
-                 "Library couldn't execute %s.\n\
-                 \tLibrary's name is %s. Dlsym message: %s\n\
-                 \tcheck plugins folder or rename library\n", "init", plugin_name, dlerror());
+        // write_log(STDOUT, LOG_ERROR, __FILE__, __LINE__, 
+        //          "Library couldn't execute %s.\n\
+        //          \tLibrary's name is %s. Dlsym message: %s\n\
+        //          \tcheck plugins folder or rename library\n", "init", plugin_name, dlerror());
+        printf("Library couldn't execute %s.\n\
+                \tLibrary's name is %s. Dlsym message: %s\n\
+                \tcheck plugins folder or rename library\n", "init", plugin_name, dlerror());
         dlclose(handle);
         return;
     }
@@ -48,10 +55,13 @@ static void load_plugin(const char* plugin_name, Plugin* plugins, int* plugin_co
     convert.obj = dlsym(handle, "fini");
     void_func_t fini = convert.func;
     if (!fini) {
-        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, 
-                 "Library couldn't execute %s.\n\
-                 \tLibrary's name is %s. Dlsym message: %s\n\
-                 \tcheck plugins folder or rename library\n", "fini", plugin_name, dlerror());
+        // write_log(STDOUT, LOG_ERROR, __FILE__, __LINE__, 
+        //          "Library couldn't execute %s.\n\
+        //          \tLibrary's name is %s. Dlsym message: %s\n\
+        //          \tcheck plugins folder or rename library\n", "fini", plugin_name, dlerror());
+        printf("Library couldn't execute %s.\n\
+                \tLibrary's name is %s. Dlsym message: %s\n\
+                \tcheck plugins folder or rename library\n", "fini", plugin_name, dlerror());
         dlclose(handle);
         return;
     }
@@ -59,10 +69,13 @@ static void load_plugin(const char* plugin_name, Plugin* plugins, int* plugin_co
     convert.obj = dlsym(handle, "name");
     name_func_t name = convert.name_func;
     if (!name) {
-        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, 
-                 "Library couldn't execute %s.\n\
-                 \tLibrary's name is %s. Dlsym message: %s\n\
-                 \tcheck plugins folder or rename library\n", "name", plugin_name, dlerror());
+        // write_log(STDOUT, LOG_ERROR, __FILE__, __LINE__, 
+        //          "Library couldn't execute %s.\n\
+        //          \tLibrary's name is %s. Dlsym message: %s\n\
+        //          \tcheck plugins folder or rename library\n", "name", plugin_name, dlerror());
+        printf("Library couldn't execute %s.\n\
+                \tLibrary's name is %s. Dlsym message: %s\n\
+                \tcheck plugins folder or rename library\n", "name", plugin_name, dlerror());
         dlclose(handle);
         return;
     }
