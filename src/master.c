@@ -11,6 +11,10 @@
 
 #define MAX_PLUGINS 32
 #define MAX_PLUGIN_NAME 256
+#define MAX_WORKERS 32
+
+static Worker workers[MAX_WORKERS];
+static int worker_count = 0;
 
 static int is_debug_mode = 0;
 static int is_default_variables = 0;
@@ -73,6 +77,36 @@ static void load_plugin(const char* plugin_name, Plugin* plugins, int* plugin_co
     
     printf("Загружаем плагин: %s\n", name());
     init();
+}
+
+void register_worker(const char* name, const char* lib_name, const char* func_name, RestartConstants restart, uint32_t cooldown) {
+    if (worker_count >= MAX_WORKERS) {
+        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__,
+                 "Can not create new worker's process for plugin: %s", lib_name);
+        return;
+    }
+    
+    Worker worker = {
+        .name = strdup(name),
+        .lib_name = strdup(lib_name),
+        .func_name = strdup(func_name),
+        .restart = restart,
+        .cooldown = cooldown,
+        .pid = 0,
+        .is_running = 0,
+    };
+
+    if (!worker.name || !worker.lib_name || !worker.func_name) {
+        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__,
+                 "Can not create new worker's process for plugin: %s", lib_name);
+        free(worker.name);
+        free(worker.lib_name);
+        free(worker.func_name);
+        return;
+    }
+
+    workers[worker_count] = worker;
+    worker_count++;
 }
 
 int main(int argc, char* argv[]) {

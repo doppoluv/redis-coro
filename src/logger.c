@@ -16,7 +16,8 @@ int init_logger(char* path, int file_size_limit_kb) {
         write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Logger table already initialized");
         return 1;
     }
-    if (path) {
+
+    if (path && *path != '\0') {
         log_file = fopen(path, "a");
         if (!log_file) {
             write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Have no permissions for file %s\n", path);
@@ -25,6 +26,7 @@ int init_logger(char* path, int file_size_limit_kb) {
         log_file_path = strdup(path);
         file_size_limit = file_size_limit_kb;
     }
+
     logger_initialized = 1;
     return 0;
 }
