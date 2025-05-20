@@ -4,6 +4,10 @@
 #include <string.h>
 #include <getopt.h>
 #include <libgen.h>
+#include <errno.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <signal.h>
 
 #define DEFAULT_LOG_SIZE_LIMIT 1024
 #define DEFAULT_LOG_PATH "logs"
@@ -11,28 +15,25 @@
 
 #define MAX_PLUGINS 32
 #define MAX_PLUGIN_NAME 256
-#define MAX_WORKERS 32
+#define MAX_WORKERS 8
 
 static Worker workers[MAX_WORKERS];
 static int worker_count = 0;
 
 static int is_debug_mode = 0;
 static int is_default_variables = 0;
+static volatile sig_atomic_t is_terminate = 0;
 
 Hook executor_start_hook = NULL;
 
 static void load_plugin(const char* plugin_name, Plugin* plugins, int* plugin_count) {
     void *handle = dlopen(plugin_name, RTLD_LAZY);
     if (!handle) {
-        // write_log(STDOUT, LOG_ERROR, __FILE__, __LINE__, 
-        //          "Library couldn't be opened.\n\
-        //          \tLibrary's path is %s\n\
-        //          \tdlopen: %s\n\
-        //          \tcheck plugins folder or rename library\n", plugin_name, dlerror());
-        printf("Library couldn't be opened.\n\
-                \tLibrary's path is %s\n\
-                \tdlopen: %s\n\
-                \tcheck plugins folder or rename library\n", plugin_name, dlerror());
+        write_log(STDERR, LOG_ERROR, __FILE__, __LINE__, 
+                 "Library couldn't be opened.\n\
+                 \tLibrary's path is %s\n\
+                 \tdlopen: %s\n\
+                 \tcheck plugins folder or rename library\n", plugin_name, dlerror());
         return;
     }
 
@@ -41,42 +42,30 @@ static void load_plugin(const char* plugin_name, Plugin* plugins, int* plugin_co
     convert.obj = dlsym(handle, "init");
     void_func_t init = convert.func;
     if (!init) {
-        // write_log(STDOUT, LOG_ERROR, __FILE__, __LINE__, 
-        //          "Library couldn't execute %s.\n\
-        //          \tLibrary's name is %s. Dlsym message: %s\n\
-        //          \tcheck plugins folder or rename library\n", "init", plugin_name, dlerror());
-        printf("Library couldn't execute %s.\n\
-                \tLibrary's name is %s. Dlsym message: %s\n\
-                \tcheck plugins folder or rename library\n", "init", plugin_name, dlerror());
-        dlclose(handle);
+        write_log(STDERR, LOG_ERROR, __FILE__, __LINE__, 
+                 "Library couldn't execute %s.\n\
+                 \tLibrary's name is %s. Dlsym message: %s\n\
+                 \tcheck plugins folder or rename library\n", "init", plugin_name, dlerror());
         return;
     }
 
     convert.obj = dlsym(handle, "fini");
     void_func_t fini = convert.func;
     if (!fini) {
-        // write_log(STDOUT, LOG_ERROR, __FILE__, __LINE__, 
-        //          "Library couldn't execute %s.\n\
-        //          \tLibrary's name is %s. Dlsym message: %s\n\
-        //          \tcheck plugins folder or rename library\n", "fini", plugin_name, dlerror());
-        printf("Library couldn't execute %s.\n\
-                \tLibrary's name is %s. Dlsym message: %s\n\
-                \tcheck plugins folder or rename library\n", "fini", plugin_name, dlerror());
-        dlclose(handle);
+        write_log(STDERR, LOG_ERROR, __FILE__, __LINE__, 
+                 "Library couldn't execute %s.\n\
+                 \tLibrary's name is %s. Dlsym message: %s\n\
+                 \tcheck plugins folder or rename library\n", "fini", plugin_name, dlerror());
         return;
     }
 
     convert.obj = dlsym(handle, "name");
     name_func_t name = convert.name_func;
     if (!name) {
-        // write_log(STDOUT, LOG_ERROR, __FILE__, __LINE__, 
-        //          "Library couldn't execute %s.\n\
-        //          \tLibrary's name is %s. Dlsym message: %s\n\
-        //          \tcheck plugins folder or rename library\n", "name", plugin_name, dlerror());
-        printf("Library couldn't execute %s.\n\
-                \tLibrary's name is %s. Dlsym message: %s\n\
-                \tcheck plugins folder or rename library\n", "name", plugin_name, dlerror());
-        dlclose(handle);
+        write_log(STDERR, LOG_ERROR, __FILE__, __LINE__, 
+                 "Library couldn't execute %s.\n\
+                 \tLibrary's name is %s. Dlsym message: %s\n\
+                 \tcheck plugins folder or rename library\n", "name", plugin_name, dlerror());
         return;
     }
 
@@ -92,10 +81,106 @@ static void load_plugin(const char* plugin_name, Plugin* plugins, int* plugin_co
     init();
 }
 
+static void signal_handler(int sig) {
+    if (sig == SIGINT || sig == SIGQUIT || sig == SIGTERM) {
+        is_terminate = 1;
+    }
+}
+
+static void sigchld_handler(int sig) {
+    int status;
+    pid_t pid;
+    int saved_errno = errno;
+    while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+        for (int i = 0; i < worker_count; i++) {
+            if (workers[i].pid == pid) {
+                workers[i].is_running = 0;
+                if (WIFEXITED(status)) {
+                    int exit_code = WEXITSTATUS(status);
+                    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__,
+                             "Worker's process %s with %d finished with code: %d", workers[i].name, pid, exit_code);
+                } else if (WIFSIGNALED(status)) {
+                    write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__,
+                             "Worker's process %s with %d terminated by signal: %d", workers[i].name, pid, WTERMSIG(status));
+                }
+                break;
+            }
+        }
+    }
+    errno = saved_errno;
+}
+
+static void terminate_workers(void) {
+    for (int i = 0; i < worker_count; i++) {
+        if (workers[i].is_running && workers[i].pid > 0) {
+            kill(workers[i].pid, SIGTERM);
+            int status;
+            pid_t pid = waitpid(workers[i].pid, &status, 0);
+
+            if (pid > 0) {
+                if (WIFEXITED(status)) {
+                    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__,
+                             "Worker's process %s with %d finished with code: %d", workers[i].name, workers[i].pid, WEXITSTATUS(status));
+                } else if (WIFSIGNALED(status)) {
+                    write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__,
+                             "Worker's process %s with %d terminated by signal: %d", workers[i].name, workers[i].pid, WTERMSIG(status));
+                }
+            }
+
+            workers[i].is_running = 0;
+        }
+    }
+
+    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "All worker's processes terminated successfully");
+}
+
+static void start_worker(Worker* worker) {
+    pid_t pid = fork();
+
+    if (pid == 0) {
+        void* handle = dlopen(worker->lib_name, RTLD_LAZY);
+        if (!handle) {
+            write_log(STDERR, LOG_ERROR, __FILE__, __LINE__, 
+                 "Library couldn't be opened.\n\
+                 \tLibrary's path is %s\n\
+                 \tdlopen: %s\n\
+                 \tcheck plugins folder or rename library\n", worker->lib_name, dlerror());
+            exit(1);
+        }
+        
+        union FuncConverter convert;
+        
+        convert.obj = dlsym(handle, worker->func_name);
+        void_func_t func = convert.func;
+        if (!func) {
+            write_log(STDERR, LOG_ERROR, __FILE__, __LINE__, 
+                 "Library couldn't execute %s.\n\
+                 \tLibrary's name is %s. Dlsym message: %s\n\
+                 \tcheck plugins folder or rename library\n", worker->func_name, worker->lib_name, dlerror());
+            dlclose(handle);
+            exit(1);
+        }
+
+        func();
+
+        dlclose(handle);
+        exit(0);
+    } else if (pid > 0) {
+        worker->pid = pid;
+        worker->is_running = 1;
+        worker->last_restart = get_time();
+        write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__,
+                 "Started worker %s with PID %d, last_restart: %ld", worker->name, pid, worker->last_restart);
+    } else {
+        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__,
+                 "Can not start worker's process with pid: %d and name: %s", worker->pid, worker->name);
+        return;
+    }
+}
+
 void register_worker(const char* name, const char* lib_name, const char* func_name, RestartConstants restart, uint32_t cooldown) {
     if (worker_count >= MAX_WORKERS) {
-        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__,
-                 "Can not create new worker's process for plugin: %s", lib_name);
+        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Can not create new worker's process for plugin: %s", lib_name);
         return;
     }
     
@@ -107,11 +192,11 @@ void register_worker(const char* name, const char* lib_name, const char* func_na
         .cooldown = cooldown,
         .pid = 0,
         .is_running = 0,
+        .last_restart = 0
     };
 
     if (!worker.name || !worker.lib_name || !worker.func_name) {
-        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__,
-                 "Can not create new worker's process for plugin: %s", lib_name);
+        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Can not create new worker's process for plugin: %s", lib_name);
         free(worker.name);
         free(worker.lib_name);
         free(worker.func_name);
@@ -120,11 +205,18 @@ void register_worker(const char* name, const char* lib_name, const char* func_na
 
     workers[worker_count] = worker;
     worker_count++;
+    
+    start_worker(&workers[worker_count - 1]);
 }
 
 int main(int argc, char* argv[]) {
     char *program_name = basename(argv[0]);
     is_debug_mode = (strcmp(program_name, "debug_proxy") == 0);
+
+    signal(SIGINT, signal_handler);
+    signal(SIGQUIT, signal_handler);
+    signal(SIGTERM, signal_handler);
+    signal(SIGCHLD, sigchld_handler);
 
     char *config_path = NULL;
     char *log_path = NULL;
@@ -198,7 +290,7 @@ int main(int argc, char* argv[]) {
 
     // Инициализация логгера
     if (init_logger(is_debug_mode ? NULL : log_path, log_size_limit) != 0) {
-        write_log(FILESTREAM, LOG_FATAL, __FILE__, __LINE__, "Failed to initialize logger");
+        write_log(STDERR, LOG_FATAL, __FILE__, __LINE__, "Failed to initialize logger");
         destroy_config_table();
         return 1;
     }
@@ -226,8 +318,30 @@ int main(int argc, char* argv[]) {
         free(plugins_copy);
     } else if (is_default_variables == 0 && plugin_count == 0) {
         write_log(FILESTREAM, LOG_FATAL, __FILE__, __LINE__, "No plugins loaded");
+        destroy_config_table();
+        fini_logger();
+        return 1;
     } else if (is_default_variables == 1) {
         load_plugin("greeting.so", plugins, &plugin_count);
+    }
+
+    while (!is_terminate && worker_count > 0) {
+        for (int i = 0; i < worker_count; i++) {
+            if (!workers[i].is_running && workers[i].restart != NEVER) {
+                time_t now = get_time();
+                if (now - workers[i].last_restart >= workers[i].cooldown) {
+                    start_worker(&workers[i]);
+                    if (workers[i].is_running) {
+                        write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__,
+                                 "Worker's process %s with %d restarted", workers[i].name, workers[i].pid);
+                    } else {
+                        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__,
+                                 "Can not start worker's process with pid: %d and name: %s", workers[i].pid, workers[i].name);
+                    }
+                }
+            }
+        }
+        sleep(1);
     }
 
     if (executor_start_hook) {
@@ -240,13 +354,20 @@ int main(int argc, char* argv[]) {
         dlclose(plugins[i].handle);
     }
 
+    terminate_workers();
+    for (int i = 0; i < worker_count; i++) {
+        free(workers[i].name);
+        free(workers[i].lib_name);
+        free(workers[i].func_name);
+    }
+
     if (destroy_config_table() == 1) {
         write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Couldn't shut down config");
         return 1;
     }
 
     if (fini_logger() == 1) {
-        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Couldn't shut down logger");
+        write_log(STDERR, LOG_FATAL, __FILE__, __LINE__, "Couldn't shut down logger");
         return 1;
     }
 

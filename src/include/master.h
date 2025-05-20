@@ -44,6 +44,7 @@ typedef struct {
     uint32_t cooldown;
     pid_t pid;
     int is_running;
+    time_t last_restart;
 } Worker;
 
 void register_worker(const char* name, const char* lib_name, const char* func_name, RestartConstants restart, uint32_t cooldown);
