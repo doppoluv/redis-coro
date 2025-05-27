@@ -87,29 +87,6 @@ static void signal_handler(int sig) {
     }
 }
 
-static void sigchld_handler(int sig) {
-    int status;
-    pid_t pid;
-    int saved_errno = errno;
-    while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
-        for (int i = 0; i < worker_count; i++) {
-            if (workers[i].pid == pid) {
-                workers[i].is_running = 0;
-                if (WIFEXITED(status)) {
-                    int exit_code = WEXITSTATUS(status);
-                    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__,
-                             "Worker's process %s with %d finished with code: %d", workers[i].name, pid, exit_code);
-                } else if (WIFSIGNALED(status)) {
-                    write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__,
-                             "Worker's process %s with %d terminated by signal: %d", workers[i].name, pid, WTERMSIG(status));
-                }
-                break;
-            }
-        }
-    }
-    errno = saved_errno;
-}
-
 static void terminate_workers(void) {
     for (int i = 0; i < worker_count; i++) {
         if (workers[i].is_running && workers[i].pid > 0) {
@@ -216,7 +193,6 @@ int main(int argc, char* argv[]) {
     signal(SIGINT, signal_handler);
     signal(SIGQUIT, signal_handler);
     signal(SIGTERM, signal_handler);
-    signal(SIGCHLD, sigchld_handler);
 
     char *config_path = NULL;
     char *log_path = NULL;
@@ -337,6 +313,19 @@ int main(int argc, char* argv[]) {
                     } else {
                         write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__,
                                  "Can not start worker's process with pid: %d and name: %s", workers[i].pid, workers[i].name);
+                    }
+                }
+            } else if (workers[i].is_running) {
+                int status;
+                pid_t pid = waitpid(workers[i].pid, &status, WNOHANG);
+                if (pid == workers[i].pid) {
+                    workers[i].is_running = 0;
+                    if (WIFEXITED(status)) {
+                        write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__,
+                                 "Worker's process %s with %d finished with code: %d", workers[i].name, pid, WEXITSTATUS(status));
+                    } else if (WIFSIGNALED(status)) {
+                        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__,
+                                 "Worker's process %s with %d terminated by signal: %d", workers[i].name, pid, WTERMSIG(status));
                     }
                 }
             }
