@@ -283,6 +283,63 @@ static void cleanup_sessions(ClientSession *sessions, int max_clients, int epoll
     write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "The server shutdown completed");
 }
 
+static void handle_signal_event(int signal_fd, ClientSession *sessions, int max_clients, int epoll_fd, int server_fd) {
+    int sig;
+    read(signal_fd, &sig, sizeof(sig));
+    received_signal = sig;
+    cleanup_sessions(sessions, max_clients, epoll_fd, server_fd);
+}
+
+static void handle_client_input(ClientSession *session, int epoll_fd, int *active_clients) {
+    char* buf = session->buffer + session->buffer_pos;
+    int bytes_read = read(session->client_fd, buf, BUFFER_SIZE - session->buffer_pos - 1);
+    if (bytes_read <= 0) {
+        write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__,
+                  "The server finished session. File descriptor is %d", session->client_fd);
+        epoll_ctl(epoll_fd, EPOLL_CTL_DEL, session->client_fd, NULL);
+        close(session->client_fd);
+        terminate_child_process(session, epoll_fd);
+        session->client_fd = 0;
+        (*active_clients)--;
+        return;
+    }
+
+    session->buffer_pos += bytes_read;
+    session->buffer[session->buffer_pos] = '\0';
+
+    char* newline;
+    while ((newline = strchr(session->buffer, '\n'))) {
+        *newline = '\0';
+        char* command = session->buffer;
+        process_client_command(session, command, epoll_fd, active_clients);
+        shift_buffer(session, newline);
+    }
+}
+
+static void process_event(struct epoll_event *event, int server_fd, int signal_fd, ClientSession *sessions, int max_clients, int *active_clients, int epoll_fd) {
+    if (event->data.fd == signal_fd) {
+        handle_signal_event(signal_fd, sessions, max_clients, epoll_fd, server_fd);
+        return;
+    }
+
+    if (event->data.fd == server_fd) {
+        handle_new_client(server_fd, epoll_fd, sessions, max_clients, active_clients);
+        return;
+    }
+
+    for (int j = 0; j < max_clients; j++) {
+        if (sessions[j].client_fd == 0) {
+            continue;
+        }
+
+        if (event->data.fd == sessions[j].client_fd) {
+            handle_client_input(&sessions[j], epoll_fd, active_clients);
+        } else if (sessions[j].child_pid && (event->data.fd == sessions[j].pipes[1] || event->data.fd == sessions[j].pipes[2])) {
+            handle_child_output(&sessions[j], event->data.fd, epoll_fd);
+        }
+    }
+}
+
 void init() {
     printf("task_manager initialized\n");
     register_worker("task_manager", "task_manager.so", "task_manager_main", ALWAYS, 0);
@@ -356,52 +413,7 @@ void task_manager_main(void) {
         }
 
         for (int i = 0; i < nfds; i++) {
-            if (events[i].data.fd == signal_pipe[0]) {
-                int sig;
-                read(signal_pipe[0], &sig, sizeof(sig));
-                received_signal = sig;
-                cleanup_sessions(sessions, max_clients, epoll_fd, server_fd);
-                return;
-            }
-
-            if (events[i].data.fd == server_fd) {
-                handle_new_client(server_fd, epoll_fd, sessions, max_clients, &active_clients);
-                continue;
-            }
-
-            for (int j = 0; j < max_clients; j++) {
-                if (sessions[j].client_fd == 0) {
-                    continue;
-                }
-
-                if (events[i].data.fd == sessions[j].client_fd) {
-                    char* buf = sessions[j].buffer + sessions[j].buffer_pos;
-                    int bytes_read = read(sessions[j].client_fd, buf, BUFFER_SIZE - sessions[j].buffer_pos - 1);
-                    if (bytes_read <= 0) {
-                        write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__,
-                                  "The server finished session. File descriptor is %d", sessions[j].client_fd);
-                        epoll_ctl(epoll_fd, EPOLL_CTL_DEL, sessions[j].client_fd, NULL);
-                        close(sessions[j].client_fd);
-                        terminate_child_process(&sessions[j], epoll_fd);
-                        sessions[j].client_fd = 0;
-                        active_clients--;
-                        continue;
-                    }
-
-                    sessions[j].buffer_pos += bytes_read;
-                    sessions[j].buffer[sessions[j].buffer_pos] = '\0';
-
-                    char* newline;
-                    while ((newline = strchr(sessions[j].buffer, '\n'))) {
-                        *newline = '\0';
-                        char* command = sessions[j].buffer;
-                        process_client_command(&sessions[j], command, epoll_fd, &active_clients);
-                        shift_buffer(&sessions[j], newline);
-                    }
-                } else if (sessions[j].child_pid && (events[i].data.fd == sessions[j].pipes[1] || events[i].data.fd == sessions[j].pipes[2])) {
-                    handle_child_output(&sessions[j], events[i].data.fd, epoll_fd);
-                }
-            }
+            process_event(&events[i], server_fd, signal_pipe[0], sessions, max_clients, &active_clients, epoll_fd);
         }
     }
 }
