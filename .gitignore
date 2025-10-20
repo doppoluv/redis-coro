@@ -1,2 +1,5 @@
 target/
 *.o
+.vscode
+repa
+repa.log
