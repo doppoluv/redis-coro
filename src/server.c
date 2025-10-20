@@ -8,6 +8,8 @@
 #include <errno.h>
 #include <stdio.h>
 #include <time.h>
+#include <signal.h>
+#include <sys/syscall.h>
 
 extern char* process_command(Server* server, Client* client, const char* buffer, int len);
 
@@ -259,18 +261,40 @@ void server_shutdown(Server* server) {
     
     for (int i = 0; i < server->workers.count; i++) {
         pthread_t tid = server->workers.threads[i];
-        
-        int ret = pthread_timedjoin_np(tid, NULL, &timeout);
+        void* retval = NULL;
+        int ret = pthread_timedjoin_np(tid, &retval, &timeout);
         
         if (ret == 0) {
-            write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Worker %d (tid=%ld) finished gracefully", i, tid);
+            write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Worker %d (tid=%ld) finished gracefully: retval=%p", i, tid, retval);
         } else if (ret == ETIMEDOUT) {
-            pthread_cancel(tid);
-            pthread_join(tid, NULL);
-            write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Worker %d (tid=%ld) cancelled and joined", i, tid);
+            int cancel_ret = pthread_cancel(tid);
+            if (cancel_ret != 0) {
+                write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Worker %d (tid=%ld) pthread_cancel() failed: %s", i, tid, strerror(cancel_ret));
+            }
+            
+            int join_ret = pthread_join(tid, &retval);
+            if (join_ret == 0) {
+                write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Worker %d (tid=%ld) cancelled and joined successfully", i, tid);
+            } else {
+                write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Worker %d (tid=%ld) still alive after cancel, using tgkill(SIGKILL)", i, tid);
+                
+                pid_t pid = getpid();
+                pid_t kernel_tid = (pid_t)tid;
+                
+                int kill_ret = syscall(SYS_tgkill, pid, kernel_tid, SIGKILL);
+                if (kill_ret == 0) {
+                    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Worker %d (tid=%ld) killed via SIGKILL", i, tid);
+                    pthread_join(tid, NULL);
+                }
+            }
+        } else if (ret == ESRCH) {
+            write_log(FILESTREAM, LOG_WARNING, __FILE__, __LINE__, "Worker %d (tid=%ld) not found (ESRCH)", i, tid);
+        } else if (ret == EINVAL) {
+            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Worker %d (tid=%ld) invalid thread or detached (EINVAL)", i, tid);
+        } else if (ret == EDEADLK) {
+            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Worker %d (tid=%ld) deadlock detected (EDEADLK)", i, tid);
         } else {
-            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Worker %d (tid=%ld) join error: %d", i, tid, ret);
-            pthread_join(tid, NULL);
+            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Worker %d (tid=%ld) unknown join error: %d (%s)", i, tid, ret, strerror(ret));
         }
     }
 }
