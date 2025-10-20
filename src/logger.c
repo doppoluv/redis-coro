@@ -78,7 +78,10 @@ int write_log(OutputStream stream, LogLevel level, char* filename, int line_numb
         }
     }
     
-    fprintf(output, "%s %s:%d [%d] | LEVEL %d: ", time_buffer, filename, line_number, getpid(), level);
+    const char* level_names[] = {"", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"};
+    
+    fprintf(output, "%s %s:%d [%d] | %s: ", 
+            time_buffer, filename, line_number, getpid(), level_names[level]);
     
     va_list args;
     va_start(args, format);

@@ -3,6 +3,8 @@
 
 #include <time.h>
 
-time_t get_time(void);
+static inline time_t get_time(void) {
+    return time(NULL);
+}
 
 #endif // MY_TIME_H

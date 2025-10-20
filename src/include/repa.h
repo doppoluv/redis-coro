@@ -1,0 +1,97 @@
+#ifndef REPA_H
+#define REPA_H
+
+#include <pthread.h>
+#include <stdint.h>
+#include <time.h>
+#include <stdbool.h>
+#include <bits/pthreadtypes.h>
+
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
+#define MAX_WORKERS 64
+#define HASH_TABLE_SIZE 1024
+#define MAX_CLIENTS 1000
+
+typedef struct {
+    int port;
+    int workers;
+    int64_t max_memory_mb;
+    int default_ttl;
+    char* log_level;
+    char* log_output;
+    char* default_user;
+    char* default_password;
+} ServerConfig;
+
+typedef struct KVEntry {
+    char* key;
+    char* value;
+    time_t expire_at;
+    struct KVEntry* next;
+} KVEntry;
+
+typedef struct {
+    KVEntry* buckets[HASH_TABLE_SIZE];
+    pthread_rwlock_t locks[HASH_TABLE_SIZE];
+    int64_t used_memory;
+    int64_t max_memory;
+    pthread_mutex_t memory_lock;
+} KVStore;
+
+typedef struct {
+    uint64_t total_commands;
+    uint64_t cmd_get;
+    uint64_t cmd_set;
+    uint64_t cmd_del;
+    uint64_t cache_hits;
+    uint64_t cache_misses;
+    uint64_t total_connections;
+    uint64_t current_connections;
+    time_t start_time;
+    pthread_mutex_t stats_lock;
+} ServerStats;
+
+typedef struct {
+    int fd;
+    bool authenticated;
+    char read_buffer[4096];
+    int read_pos;
+    int write_pos;
+} Client;
+
+typedef struct {
+    pthread_t threads[MAX_WORKERS];
+    int count;
+    int listen_fd;
+    bool running;
+    pthread_mutex_t accept_lock;
+} WorkerPool;
+
+typedef struct {
+    ServerConfig config;
+    KVStore store;
+    ServerStats stats;
+    WorkerPool workers;
+    volatile bool shutdown_requested;
+} Server;
+
+int server_init(Server* server, ServerConfig* config);
+int server_start(Server* server);
+void server_shutdown(Server* server);
+void server_destroy(Server* server);
+
+int kvstore_init(KVStore* store, int64_t max_memory_mb);
+void kvstore_destroy(KVStore* store);
+int kvstore_set(KVStore* store, const char* key, const char* value, int ttl);
+char* kvstore_get(KVStore* store, const char* key);
+int kvstore_del(KVStore* store, const char* key);
+int kvstore_expire(KVStore* store, const char* key, int seconds);
+int kvstore_ttl(KVStore* store, const char* key);
+
+void stats_init(ServerStats* stats);
+void stats_increment(ServerStats* stats, const char* counter);
+
+#endif // REPA_H

@@ -1,22 +1,23 @@
-.PHONY: all clean switch-to-default switch-to-syscall switch-to-asm
+CFLAGS = -Wall -Wextra -pthread -g -O2 -Isrc/include
+LDFLAGS = -pthread
 
-all:
-	$(MAKE) -C src
-	$(MAKE) -C plugins
+TARGET_DIR = target
+
+SRCS = master.c server.c kvstore.c resp.c stats.c config.c logger.c
+OBJS = $(SRCS:%.c=$(TARGET_DIR)/%.o)
+
+.PHONY: all clean
+
+all: $(TARGET_DIR) repa
+
+$(TARGET_DIR):
+	mkdir -p $(TARGET_DIR)
+
+repa: $(OBJS)
+	gcc $(LDFLAGS) -o $@ $^
+
+$(TARGET_DIR)/%.o: src/%.c
+	gcc $(CFLAGS) -c $< -o $@
 
 clean:
-	$(MAKE) -C src clean
-	$(MAKE) -C plugins clean
-	rm -rf install
-
-switch-to-default:
-	rm src/my_time*.o
-	$(MAKE) -C src switch-to-default
-
-switch-to-syscall:
-	rm src/my_time*.o
-	$(MAKE) -C src switch-to-syscall
-
-switch-to-asm:
-	rm src/my_time*.o
-	$(MAKE) -C src switch-to-asm
+	rm -rf src/*.o $(TARGET_DIR) repa *.log repa.log

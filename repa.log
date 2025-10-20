@@ -1,0 +1,51 @@
+2025-10-20T04:53:34(UTC) src/master.c:167 [56117] | INFO: Repa Server Starting:
+2025-10-20T04:53:34(UTC) src/master.c:168 [56117] | INFO: Config: port=23209, workers=2, max_memory=256MB, ttl=0
+2025-10-20T04:53:34(UTC) src/master.c:170 [56117] | INFO: Auth: user=admin
+2025-10-20T04:53:34(UTC) src/kvstore.c:30 [56117] | INFO: KVStore initialized: max_memory=256 MB
+2025-10-20T04:53:34(UTC) src/server.c:195 [56117] | INFO: Server initialized: port=23209, workers=2
+2025-10-20T04:53:34(UTC) src/server.c:223 [56117] | INFO: Listening on port 23209
+2025-10-20T04:53:34(UTC) src/server.c:238 [56117] | INFO: Started 2 workers
+2025-10-20T04:53:34(UTC) src/server.c:141 [56117] | INFO: Worker started: tid=124074711840320
+2025-10-20T04:53:34(UTC) src/server.c:141 [56117] | INFO: Worker started: tid=124074703447616
+2025-10-20T04:53:37(UTC) src/server.c:73 [56117] | INFO: Client connected: fd=5
+2025-10-20T04:53:37(UTC) src/server.c:99 [56117] | DEBUG: Received 17 bytes, buffer has 17 bytes
+2025-10-20T04:53:37(UTC) src/server.c:108 [56117] | DEBUG: Processing command: 17 bytes
+2025-10-20T04:53:41(UTC) src/server.c:99 [56117] | DEBUG: Received 22 bytes, buffer has 22 bytes
+2025-10-20T04:53:41(UTC) src/server.c:108 [56117] | DEBUG: Processing command: 22 bytes
+2025-10-20T04:53:48(UTC) src/server.c:99 [56117] | DEBUG: Received 36 bytes, buffer has 36 bytes
+2025-10-20T04:53:48(UTC) src/server.c:108 [56117] | DEBUG: Processing command: 36 bytes
+2025-10-20T04:54:40(UTC) src/server.c:99 [56117] | DEBUG: Received 31 bytes, buffer has 31 bytes
+2025-10-20T04:54:40(UTC) src/server.c:108 [56117] | DEBUG: Processing command: 31 bytes
+2025-10-20T04:54:42(UTC) src/server.c:99 [56117] | DEBUG: Received 20 bytes, buffer has 20 bytes
+2025-10-20T04:54:42(UTC) src/server.c:108 [56117] | DEBUG: Processing command: 20 bytes
+2025-10-20T04:54:45(UTC) src/server.c:99 [56117] | DEBUG: Received 20 bytes, buffer has 20 bytes
+2025-10-20T04:54:45(UTC) src/server.c:108 [56117] | DEBUG: Processing command: 20 bytes
+2025-10-20T04:54:53(UTC) src/server.c:99 [56117] | DEBUG: Received 31 bytes, buffer has 31 bytes
+2025-10-20T04:54:53(UTC) src/server.c:108 [56117] | DEBUG: Processing command: 31 bytes
+2025-10-20T04:54:54(UTC) src/server.c:99 [56117] | DEBUG: Received 20 bytes, buffer has 20 bytes
+2025-10-20T04:54:54(UTC) src/server.c:108 [56117] | DEBUG: Processing command: 20 bytes
+2025-10-20T04:54:56(UTC) src/server.c:99 [56117] | DEBUG: Received 20 bytes, buffer has 20 bytes
+2025-10-20T04:54:56(UTC) src/server.c:108 [56117] | DEBUG: Processing command: 20 bytes
+2025-10-20T04:54:58(UTC) src/server.c:99 [56117] | DEBUG: Received 20 bytes, buffer has 20 bytes
+2025-10-20T04:54:58(UTC) src/server.c:108 [56117] | DEBUG: Processing command: 20 bytes
+2025-10-20T04:55:00(UTC) src/server.c:99 [56117] | DEBUG: Received 20 bytes, buffer has 20 bytes
+2025-10-20T04:55:00(UTC) src/server.c:108 [56117] | DEBUG: Processing command: 20 bytes
+2025-10-20T04:55:02(UTC) src/server.c:99 [56117] | DEBUG: Received 20 bytes, buffer has 20 bytes
+2025-10-20T04:55:02(UTC) src/server.c:108 [56117] | DEBUG: Processing command: 20 bytes
+2025-10-20T04:55:02(UTC) src/server.c:99 [56117] | DEBUG: Received 20 bytes, buffer has 20 bytes
+2025-10-20T04:55:02(UTC) src/server.c:108 [56117] | DEBUG: Processing command: 20 bytes
+2025-10-20T04:55:04(UTC) src/server.c:99 [56117] | DEBUG: Received 20 bytes, buffer has 20 bytes
+2025-10-20T04:55:04(UTC) src/server.c:108 [56117] | DEBUG: Processing command: 20 bytes
+2025-10-20T04:55:07(UTC) src/server.c:99 [56117] | DEBUG: Received 20 bytes, buffer has 20 bytes
+2025-10-20T04:55:07(UTC) src/server.c:108 [56117] | DEBUG: Processing command: 20 bytes
+2025-10-20T04:55:22(UTC) src/master.c:17 [56117] | INFO: Received shutdown signal (SIG2)
+2025-10-20T04:55:22(UTC) src/server.c:244 [56117] | INFO: Graceful Shutdown:
+2025-10-20T04:55:22(UTC) src/server.c:252 [56117] | INFO: Listener socket closed
+2025-10-20T04:55:22(UTC) src/server.c:177 [56117] | INFO: Worker finished: tid=124074703447616
+2025-10-20T04:55:22(UTC) src/server.c:22 [56117] | DEBUG: Worker cleanup: closing client fd=-1
+2025-10-20T04:55:27(UTC) src/server.c:22 [56117] | DEBUG: Worker cleanup: closing client fd=5
+2025-10-20T04:55:27(UTC) src/server.c:270 [56117] | INFO: Worker 0 (tid=124074711840320) cancelled and joined
+2025-10-20T04:55:27(UTC) src/server.c:266 [56117] | DEBUG: Worker 1 (tid=124074703447616) finished gracefully
+2025-10-20T04:55:27(UTC) src/kvstore.c:52 [56117] | INFO: KVStore destroyed
+2025-10-20T04:55:27(UTC) src/server.c:282 [56117] | INFO: Server destroyed
+2025-10-20T04:55:27(UTC) src/master.c:202 [56117] | INFO: Repa Server Stopped

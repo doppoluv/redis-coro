@@ -1,0 +1,283 @@
+#include "repa.h"
+#include "logger.h"
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <errno.h>
+#include <stdio.h>
+#include <time.h>
+
+extern char* process_command(Server* server, Client* client, const char* buffer, int len);
+
+typedef struct {
+    int client_fd;
+    Server* server;
+} WorkerCleanupData;
+
+static void worker_cleanup(void* arg) {
+    WorkerCleanupData* data = (WorkerCleanupData*)arg;
+    
+    write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Worker cleanup: closing client fd=%d", data->client_fd);
+    
+    if (data->client_fd > 0) {
+        close(data->client_fd);
+        data->client_fd = -1;
+    }
+    
+    if (data->server) {
+        pthread_mutex_lock(&data->server->stats.stats_lock);
+        if (data->server->stats.current_connections > 0) {
+            data->server->stats.current_connections--;
+        }
+        pthread_mutex_unlock(&data->server->stats.stats_lock);
+    }
+}
+
+static int is_complete_command(const char* buf, int len) {
+    if (len < 4 || buf[0] != '*') {
+        return 0;
+    }
+    
+    char* nl = strstr(buf, "\r\n");
+    if (!nl) {
+        return 0;
+    }
+
+    int args = atoi(buf + 1);
+    char* p = nl + 2;
+    for (int i = 0; i < args; i++) {
+        if (p >= buf + len || *p != '$') {
+            return 0;
+        }
+
+        nl = strstr(p, "\r\n");
+        if (!nl) {
+            return 0;
+        }
+        
+        int data_len = atoi(p + 1);
+        p = nl + 2 + data_len + 2;
+        
+        if (p > buf + len) {
+            return 0;
+        }
+    }
+    
+    return p - buf;
+}
+
+static void handle_client(Server* server, int fd) {
+    Client client = {.fd = fd, .authenticated = false, .read_pos = 0};
+    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Client connected: fd=%d", fd);
+    
+    pthread_mutex_lock(&server->stats.stats_lock);
+    server->stats.current_connections++;
+    pthread_mutex_unlock(&server->stats.stats_lock);
+    
+    while (!server->shutdown_requested) {
+        pthread_testcancel();
+        
+        ssize_t n = read(fd, client.read_buffer + client.read_pos, 
+                        sizeof(client.read_buffer) - client.read_pos - 1);
+
+        if (server->shutdown_requested) {
+            break;
+        }
+
+        if (n <= 0) {
+            if (n < 0 && errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+        
+        client.read_pos += n;
+        client.read_buffer[client.read_pos] = '\0';
+        
+        write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Received %zd bytes, buffer has %d bytes", n, client.read_pos);
+        
+        while (client.read_pos > 0) {
+            int cmd_len = is_complete_command(client.read_buffer, client.read_pos);
+            
+            if (cmd_len == 0) {
+                break;
+            }
+            
+            write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Processing command: %d bytes", cmd_len);
+
+            char* resp = process_command(server, &client, client.read_buffer, cmd_len);
+            if (resp) {
+                write(fd, resp, strlen(resp));
+                free(resp);
+            }
+            
+            memmove(client.read_buffer, client.read_buffer + cmd_len, 
+                   client.read_pos - cmd_len);
+            client.read_pos -= cmd_len;
+        }
+        
+        if (client.read_pos >= (int)sizeof(client.read_buffer) - 1) {
+            write_log(FILESTREAM, LOG_WARNING, __FILE__, __LINE__, "Buffer overflow");
+            break;
+        }
+    }
+    
+    pthread_mutex_lock(&server->stats.stats_lock);
+    server->stats.current_connections--;
+    pthread_mutex_unlock(&server->stats.stats_lock);
+    
+    close(fd);
+    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Client disconnected: fd=%d", fd);
+}
+
+static void* worker_thread(void* arg) {
+    Server* server = (Server*)arg;
+    WorkerCleanupData cleanup_data = {.client_fd = -1, .server = server};
+    
+    pthread_cleanup_push(worker_cleanup, &cleanup_data);
+    
+    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Worker started: tid=%ld", pthread_self());
+    
+    while (!server->shutdown_requested) {
+        pthread_testcancel();
+        
+        pthread_mutex_lock(&server->workers.accept_lock);
+        
+        if (server->shutdown_requested) {
+            pthread_mutex_unlock(&server->workers.accept_lock);
+            break;
+        }
+        
+        struct sockaddr_in addr;
+        socklen_t len = sizeof(addr);
+        int client_fd = accept(server->workers.listen_fd, (struct sockaddr*)&addr, &len);
+        
+        pthread_mutex_unlock(&server->workers.accept_lock);
+        
+        if (client_fd < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EBADF) {
+                break;
+            }
+            continue;
+        }
+        
+        pthread_mutex_lock(&server->stats.stats_lock);
+        server->stats.total_connections++;
+        pthread_mutex_unlock(&server->stats.stats_lock);
+        
+        cleanup_data.client_fd = client_fd;
+        
+        handle_client(server, client_fd);
+        
+        cleanup_data.client_fd = -1;
+    }
+    
+    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Worker finished: tid=%ld", pthread_self());
+    
+    pthread_cleanup_pop(1);
+    
+    return NULL;
+}
+
+int server_init(Server* server, ServerConfig* config) {
+    memset(server, 0, sizeof(Server));
+    server->config = *config;
+    server->shutdown_requested = false;
+    
+    if (kvstore_init(&server->store, config->max_memory_mb) != 0) {
+        return -1;
+    }
+    
+    stats_init(&server->stats);
+    
+    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Server initialized: port=%d, workers=%d", config->port, config->workers);
+    return 0;
+}
+
+int server_start(Server* server) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        return -1;
+    }
+    
+    int opt = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    
+    struct sockaddr_in addr = {0};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = INADDR_ANY;
+    addr.sin_port = htons(server->config.port);
+    
+    if (bind(fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
+        close(fd);
+        return -1;
+    }
+    
+    if (listen(fd, 128) < 0) {
+        close(fd);
+        return -1;
+    }
+    
+    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Listening on port %d", server->config.port);
+    
+    server->workers.listen_fd = fd;
+    server->workers.running = true;
+    pthread_mutex_init(&server->workers.accept_lock, NULL);
+    
+    server->workers.count = server->config.workers;
+    for (int i = 0; i < server->workers.count; i++) {
+        if (pthread_create(&server->workers.threads[i], NULL, worker_thread, server) != 0) {
+            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Failed to create worker %d", i);
+            server->workers.count = i;
+            return -1;
+        }
+    }
+    
+    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Started %d workers", server->workers.count);
+    
+    return 0;
+}
+
+void server_shutdown(Server* server) {
+    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Graceful Shutdown:");
+    
+    server->shutdown_requested = true;
+    
+    if (server->workers.listen_fd > 0) {
+        shutdown(server->workers.listen_fd, SHUT_RDWR);
+        close(server->workers.listen_fd);
+        server->workers.listen_fd = -1;
+        write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Listener socket closed");
+    }
+    
+    struct timespec timeout;
+    clock_gettime(CLOCK_REALTIME, &timeout);
+    timeout.tv_sec += 5;
+    
+    
+    for (int i = 0; i < server->workers.count; i++) {
+        pthread_t tid = server->workers.threads[i];
+        
+        int ret = pthread_timedjoin_np(tid, NULL, &timeout);
+        
+        if (ret == 0) {
+            write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Worker %d (tid=%ld) finished gracefully", i, tid);
+        } else if (ret == ETIMEDOUT) {
+            pthread_cancel(tid);
+            pthread_join(tid, NULL);
+            write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Worker %d (tid=%ld) cancelled and joined", i, tid);
+        } else {
+            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Worker %d (tid=%ld) join error: %d", i, tid, ret);
+            pthread_join(tid, NULL);
+        }
+    }
+}
+
+void server_destroy(Server* server) {
+    kvstore_destroy(&server->store);
+    pthread_mutex_destroy(&server->workers.accept_lock);
+    pthread_mutex_destroy(&server->stats.stats_lock);
+    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Server destroyed");
+}

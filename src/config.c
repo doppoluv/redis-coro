@@ -101,7 +101,7 @@ static int is_valid_key(const char* name) {
     return 1;
 }
 
-static int parse_line(const char* line, const char* current_file, const char* dir_path) {
+static int parse_line(const char* line) {
     char buffer[1024];
     strncpy(buffer, line, sizeof(buffer));
     buffer[sizeof(buffer) - 1] = '\0';
@@ -249,7 +249,7 @@ int parse_config(const char* path) {
     int line_num = 0;
     while (fgets(line, sizeof(line), file)) {
         line_num++;
-        if (parse_line(line, strrchr(path, '/') ? strrchr(path, '/') + 1 : path, path) != 0) {
+        if (parse_line(line) != 0) {
             write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, 
                      "Configuration file %s has syntax error at %d: %s", path, line_num, line);
         }
