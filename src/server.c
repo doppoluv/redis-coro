@@ -18,11 +18,13 @@ typedef struct {
     Server* server;
 } WorkerCleanupData;
 
+// Функция очистки для потоков
 static void worker_cleanup(void* arg) {
     WorkerCleanupData* data = (WorkerCleanupData*)arg;
     
     write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Worker cleanup: closing client fd=%d", data->client_fd);
     
+    // Закрываем клиентский сокет, если он открыт
     if (data->client_fd > 0) {
         close(data->client_fd);
         data->client_fd = -1;
@@ -37,6 +39,7 @@ static void worker_cleanup(void* arg) {
     }
 }
 
+// Проверяем, является ли буфер полной RESP-командой
 static int is_complete_command(const char* buf, int len) {
     if (len < 4 || buf[0] != '*') {
         return 0;
@@ -49,6 +52,8 @@ static int is_complete_command(const char* buf, int len) {
 
     int args = atoi(buf + 1);
     char* p = nl + 2;
+
+    // Проверяем каждый аргумент
     for (int i = 0; i < args; i++) {
         if (p >= buf + len || *p != '$') {
             return 0;
@@ -67,9 +72,11 @@ static int is_complete_command(const char* buf, int len) {
         }
     }
     
+    // Возвращаем длину полной команды
     return p - buf;
 }
 
+// Функция обработки клиента
 static void handle_client(Server* server, int fd) {
     Client client = {.fd = fd, .authenticated = false, .read_pos = 0};
     write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Client connected: fd=%d", fd);
@@ -81,13 +88,13 @@ static void handle_client(Server* server, int fd) {
     while (!server->shutdown_requested) {
         pthread_testcancel();
         
-        ssize_t n = read(fd, client.read_buffer + client.read_pos, 
-                        sizeof(client.read_buffer) - client.read_pos - 1);
+        ssize_t n = read(fd, client.read_buffer + client.read_pos, sizeof(client.read_buffer) - client.read_pos - 1);
 
         if (server->shutdown_requested) {
             break;
         }
 
+        // Проверяем на ошибки чтения
         if (n <= 0) {
             if (n < 0 && errno == EINTR) {
                 continue;
@@ -100,6 +107,7 @@ static void handle_client(Server* server, int fd) {
         
         write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Received %zd bytes, buffer has %d bytes", n, client.read_pos);
         
+        // Обрабатываем все полные команды
         while (client.read_pos > 0) {
             int cmd_len = is_complete_command(client.read_buffer, client.read_pos);
             
@@ -115,8 +123,8 @@ static void handle_client(Server* server, int fd) {
                 free(resp);
             }
             
-            memmove(client.read_buffer, client.read_buffer + cmd_len, 
-                   client.read_pos - cmd_len);
+            // Сдвигаем буфер после обработки команды
+            memmove(client.read_buffer, client.read_buffer + cmd_len, client.read_pos - cmd_len);
             client.read_pos -= cmd_len;
         }
         
@@ -126,6 +134,7 @@ static void handle_client(Server* server, int fd) {
         }
     }
     
+    // Если вышли из цикла, значит соединение прервано
     pthread_mutex_lock(&server->stats.stats_lock);
     server->stats.current_connections--;
     pthread_mutex_unlock(&server->stats.stats_lock);
@@ -134,10 +143,11 @@ static void handle_client(Server* server, int fd) {
     write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Client disconnected: fd=%d", fd);
 }
 
+// Поточная функция 
 static void* worker_thread(void* arg) {
     Server* server = (Server*)arg;
     WorkerCleanupData cleanup_data = {.client_fd = -1, .server = server};
-    
+
     pthread_cleanup_push(worker_cleanup, &cleanup_data);
     
     write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Worker started: tid=%ld", pthread_self());
@@ -152,12 +162,14 @@ static void* worker_thread(void* arg) {
             break;
         }
         
+        // Принимаем новое соединение
         struct sockaddr_in addr;
         socklen_t len = sizeof(addr);
         int client_fd = accept(server->workers.listen_fd, (struct sockaddr*)&addr, &len);
         
         pthread_mutex_unlock(&server->workers.accept_lock);
         
+        // Проверяем на ошибки accept()
         if (client_fd < 0) {
             if (errno == EINTR || errno == EAGAIN || errno == EBADF) {
                 break;
@@ -171,6 +183,7 @@ static void* worker_thread(void* arg) {
         
         cleanup_data.client_fd = client_fd;
         
+        // Обрабатываем клиента
         handle_client(server, client_fd);
         
         cleanup_data.client_fd = -1;
@@ -204,6 +217,7 @@ int server_start(Server* server) {
         return -1;
     }
     
+    // Устанавливаем SO_REUSEADDR для повторного использования адреса
     int opt = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
     
@@ -228,6 +242,7 @@ int server_start(Server* server) {
     server->workers.running = true;
     pthread_mutex_init(&server->workers.accept_lock, NULL);
     
+    // Создаем рабочие потоки
     server->workers.count = server->config.workers;
     for (int i = 0; i < server->workers.count; i++) {
         if (pthread_create(&server->workers.threads[i], NULL, worker_thread, server) != 0) {
@@ -242,11 +257,13 @@ int server_start(Server* server) {
     return 0;
 }
 
+// Завершение работы сервера
 void server_shutdown(Server* server) {
     write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Graceful Shutdown:");
     
     server->shutdown_requested = true;
     
+    // Закрываем слушающий сокет
     if (server->workers.listen_fd > 0) {
         shutdown(server->workers.listen_fd, SHUT_RDWR);
         close(server->workers.listen_fd);
@@ -258,15 +275,17 @@ void server_shutdown(Server* server) {
     clock_gettime(CLOCK_REALTIME, &timeout);
     timeout.tv_sec += 5;
     
-    
+    // Ожидаем завершения всех потоков сс таймаутом 5 секунд
     for (int i = 0; i < server->workers.count; i++) {
         pthread_t tid = server->workers.threads[i];
         void* retval = NULL;
         int ret = pthread_timedjoin_np(tid, &retval, &timeout);
         
         if (ret == 0) {
+            // Поток завершился сам
             write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Worker %d (tid=%ld) finished gracefully: retval=%p", i, tid, retval);
         } else if (ret == ETIMEDOUT) {
+            // Завершаем через pthread_cancel 
             int cancel_ret = pthread_cancel(tid);
             if (cancel_ret != 0) {
                 write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Worker %d (tid=%ld) pthread_cancel() failed: %s", i, tid, strerror(cancel_ret));
@@ -276,6 +295,7 @@ void server_shutdown(Server* server) {
             if (join_ret == 0) {
                 write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Worker %d (tid=%ld) cancelled and joined successfully", i, tid);
             } else {
+                // Завершаем через SIGKILL
                 write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Worker %d (tid=%ld) still alive after cancel, using tgkill(SIGKILL)", i, tid);
                 
                 pid_t pid = getpid();
@@ -299,6 +319,7 @@ void server_shutdown(Server* server) {
     }
 }
 
+// Уничтожение сервера
 void server_destroy(Server* server) {
     kvstore_destroy(&server->store);
     pthread_mutex_destroy(&server->workers.accept_lock);

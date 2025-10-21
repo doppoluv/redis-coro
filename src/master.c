@@ -25,12 +25,13 @@ static void print_usage(const char* prog_name) {
     printf("Options:\n");
     printf("  --port <num>            (default: 23209)\n");
     printf("  --config <path>         (default: repa.conf)\n");
-    // printf("  --verbose            (default: false)\n");
+    printf("  --verbose               (default: false)\n");
     printf("  --max-memory-mb <num>   (default: 256)\n");
     printf("  --workers <num>         (default: 4)\n");
     printf("  --default-ttl <sec>     (default: 0 (no TTL))\n");
 }
 
+// Загрузка параметров 
 static ServerConfig load_config(int argc, char** argv) {
     ServerConfig config = {
         .port = 23209,
@@ -44,10 +45,12 @@ static ServerConfig load_config(int argc, char** argv) {
     };
     
     char* config_path = NULL;
+    // Флаги для приоритета командной строки
     bool verbose = false;
     bool cli_port_set = false, cli_workers_set = false, cli_memory_set = false, cli_ttl_set = false;
     bool cli_user_set = false, cli_pass_set = false, cli_log_level_set = false, cli_log_output_set = false;
     
+    // Парсим арги командной строки
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0) {
             print_usage(argv[0]);
@@ -89,6 +92,7 @@ static ServerConfig load_config(int argc, char** argv) {
         cli_log_level_set = true;
     }
     
+    // Парсим конфиг с учетом приоритета
     bool has_config_file = (config_path || access("repa.conf", F_OK) == 0);
     if (has_config_file) {
         if (create_config_table() == 0) {

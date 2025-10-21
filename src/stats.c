@@ -10,6 +10,7 @@ void stats_init(ServerStats* stats) {
     stats->start_time = time(NULL);
 }
 
+// Счетчики для статистики (STATS)
 void stats_increment(ServerStats* stats, const char* counter) {
     pthread_mutex_lock(&stats->stats_lock);
     

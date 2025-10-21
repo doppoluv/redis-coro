@@ -15,10 +15,6 @@ static ConfigVariable* config_table = NULL;
 static int config_count = 0;
 static int is_initialized = 0;
 
-// // Заглушка для тестов
-// int write_log(OutputStream stream, LogLevel level, char* filename, int line_number, char* format, ...) {
-// }
-
 int create_config_table(void) {
     if (is_initialized) {
         write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Config table already initialized");
