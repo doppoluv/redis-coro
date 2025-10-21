@@ -15,6 +15,7 @@
 #define HASH_TABLE_SIZE 1024
 #define MAX_CLIENTS 1000
 
+// Конфигурация сервера
 typedef struct {
     int port;
     int workers;
@@ -26,6 +27,7 @@ typedef struct {
     char* default_password;
 } ServerConfig;
 
+// Структура бакета 
 typedef struct KVEntry {
     char* key;
     char* value;
@@ -33,6 +35,7 @@ typedef struct KVEntry {
     struct KVEntry* next;
 } KVEntry;
 
+// Структура хэш таблицы
 typedef struct {
     KVEntry* buckets[HASH_TABLE_SIZE];
     pthread_rwlock_t locks[HASH_TABLE_SIZE];
@@ -41,6 +44,7 @@ typedef struct {
     pthread_mutex_t memory_lock;
 } KVStore;
 
+// Статистика работы сервера (STATS)
 typedef struct {
     uint64_t total_commands;
     uint64_t cmd_get;
@@ -54,6 +58,7 @@ typedef struct {
     pthread_mutex_t stats_lock;
 } ServerStats;
 
+// Структура клиента 
 typedef struct {
     int fd;
     bool authenticated;
@@ -62,6 +67,7 @@ typedef struct {
     int write_pos;
 } Client;
 
+// Пул потоков
 typedef struct {
     pthread_t threads[MAX_WORKERS];
     int count;
@@ -70,6 +76,7 @@ typedef struct {
     pthread_mutex_t accept_lock;
 } WorkerPool;
 
+// Структура сервера
 typedef struct {
     ServerConfig config;
     KVStore store;
