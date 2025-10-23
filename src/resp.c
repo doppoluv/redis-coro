@@ -344,11 +344,7 @@ char* process_command(Server* server, Client* client, const char* buffer, int le
         response = handle_ttl(server, &cmd);
     } else if (strcmp(cmd.argv[0], "STATS") == 0) {
         response = handle_stats(server);
-    } 
-    // else if (strcmp(cmd.argv[0], "CONFIG") == 0) {
-    //     response = handle_config(server, &cmd);
-    // } 
-    else {
+    } else {
         response = resp_error("ERR unknown command");
     }
     

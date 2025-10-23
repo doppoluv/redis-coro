@@ -3,3 +3,5 @@ target/
 .vscode
 repa
 repa.log
+repactl
+repactl_history

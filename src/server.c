@@ -119,7 +119,11 @@ static void handle_client(Server* server, int fd) {
 
             char* resp = process_command(server, &client, client.read_buffer, cmd_len);
             if (resp) {
-                write(fd, resp, strlen(resp));
+                ssize_t n = write(fd, resp, strlen(resp));
+                if (n < 0) {
+                    free(resp);
+                    perror("write");
+                }
                 free(resp);
             }
             
