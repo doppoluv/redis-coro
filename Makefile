@@ -3,7 +3,7 @@ LDFLAGS = -pthread
 
 TARGET_DIR = target
 
-SRCS = master.c server.c kvstore.c resp.c stats.c config.c logger.c
+SRCS = master.c server.c kvstore.c resp.c stats.c config.c logger.c eviction.c
 OBJS = $(SRCS:%.c=$(TARGET_DIR)/%.o)
 
 .PHONY: all clean

@@ -258,6 +258,16 @@ int server_start(Server* server) {
     
     write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Started %d workers", server->workers.count);
     
+    // Запускаем поток вытеснения
+    if (server->config.enable_eviction) {
+        if (eviction_thread_start(&server->eviction, server) != 0) {
+            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Failed to start eviction thread");
+            // продолжаем без eviction
+        } else {
+            write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Eviction thread started");
+        }
+    }
+    
     return 0;
 }
 
@@ -266,6 +276,11 @@ void server_shutdown(Server* server) {
     write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Graceful Shutdown:");
     
     server->shutdown_requested = true;
+    
+    // Останавливаем поток вытеснения
+    if (server->config.enable_eviction) {
+        eviction_thread_stop(&server->eviction);
+    }
     
     // Закрываем слушающий сокет
     if (server->workers.listen_fd > 0) {
@@ -286,10 +301,8 @@ void server_shutdown(Server* server) {
         int ret = pthread_timedjoin_np(tid, &retval, &timeout);
         
         if (ret == 0) {
-            // Поток завершился сам
             write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Worker %d (tid=%ld) finished gracefully: retval=%p", i, tid, retval);
         } else if (ret == ETIMEDOUT) {
-            // Завершаем через pthread_cancel 
             int cancel_ret = pthread_cancel(tid);
             if (cancel_ret != 0) {
                 write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Worker %d (tid=%ld) pthread_cancel() failed: %s", i, tid, strerror(cancel_ret));
@@ -299,7 +312,6 @@ void server_shutdown(Server* server) {
             if (join_ret == 0) {
                 write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Worker %d (tid=%ld) cancelled and joined successfully", i, tid);
             } else {
-                // Завершаем через SIGKILL
                 write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Worker %d (tid=%ld) still alive after cancel, using tgkill(SIGKILL)", i, tid);
                 
                 pid_t pid = getpid();
@@ -323,7 +335,6 @@ void server_shutdown(Server* server) {
     }
 }
 
-// Уничтожение сервера
 void server_destroy(Server* server) {
     kvstore_destroy(&server->store);
     pthread_mutex_destroy(&server->workers.accept_lock);

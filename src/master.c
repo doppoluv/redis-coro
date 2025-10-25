@@ -29,9 +29,10 @@ static void print_usage(const char* prog_name) {
     printf("  --max-memory-mb <num>   (default: 256)\n");
     printf("  --workers <num>         (default: 4)\n");
     printf("  --default-ttl <sec>     (default: 0 (no TTL))\n");
+    printf("  --enable-eviction       (default: true)\n");
+    printf("  --eviction-interval <s> (default: 10)\n");
 }
 
-// Загрузка параметров 
 static ServerConfig load_config(int argc, char** argv) {
     ServerConfig config = {
         .port = 23209,
@@ -41,7 +42,9 @@ static ServerConfig load_config(int argc, char** argv) {
         .log_level = "info",
         .log_output = "repa.log",
         .default_user = "admin",
-        .default_password = "admin"
+        .default_password = "admin",
+        .enable_eviction = true,
+        .eviction_interval = 10
     };
     
     char* config_path = NULL;
@@ -49,6 +52,7 @@ static ServerConfig load_config(int argc, char** argv) {
     bool verbose = false;
     bool cli_port_set = false, cli_workers_set = false, cli_memory_set = false, cli_ttl_set = false;
     bool cli_user_set = false, cli_pass_set = false, cli_log_level_set = false, cli_log_output_set = false;
+    bool cli_eviction_set = false, cli_eviction_interval_set = false;
     
     // Парсим арги командной строки
     for (int i = 1; i < argc; i++) {
@@ -84,6 +88,20 @@ static ServerConfig load_config(int argc, char** argv) {
         } else if (strcmp(argv[i], "--log-output") == 0 && i + 1 < argc) {
             config.log_output = strdup(argv[++i]);
             cli_log_output_set = true;
+        } else if (strcmp(argv[i], "--enable-eviction") == 0) {
+            ++i;
+            if (strcmp(argv[i], "true") == 0) {
+                config.enable_eviction = true;
+                cli_eviction_set = true;
+            } else if (strcmp(argv[i], "false") == 0) {
+                config.enable_eviction = false;
+                cli_eviction_set = true;
+            } else {
+                printf("Incorrect parameter for --enable-eviction (true, false)\n");
+            }
+        } else if (strcmp(argv[i], "--eviction-interval") == 0 && i + 1 < argc) {
+            config.eviction_interval = atoi(argv[++i]);
+            cli_eviction_interval_set = true;
         }
     }
     
@@ -137,6 +155,16 @@ static ServerConfig load_config(int argc, char** argv) {
                     ConfigVariable var = get_variable("log_output");
                     if (var.type == STRING) config.log_output = strdup(var.data.string[0]);
                 }
+                
+                if (!cli_eviction_set && does_variable_exist("enable_eviction")) {
+                    ConfigVariable var = get_variable("enable_eviction");
+                    if (var.type == INTEGER) config.enable_eviction = (*var.data.integer != 0);
+                }
+                
+                if (!cli_eviction_interval_set && does_variable_exist("eviction_interval")) {
+                    ConfigVariable var = get_variable("eviction_interval");
+                    if (var.type == INTEGER) config.eviction_interval = *var.data.integer;
+                }
             }
             destroy_config_table();
         }
@@ -157,6 +185,11 @@ static ServerConfig load_config(int argc, char** argv) {
         exit(1);
     }
     
+    if (config.eviction_interval < 1) {
+        fprintf(stderr, "Error: eviction-interval must be at least 1\n");
+        exit(1);
+    }
+    
     return config;
 }
 
@@ -171,6 +204,8 @@ int main(int argc, char** argv) {
     write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Repa Server Starting:");
     write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Config: port=%d, workers=%d, max_memory=%ldMB, ttl=%d",
               config.port, config.workers, config.max_memory_mb, config.default_ttl);
+    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Eviction: enabled=%s, interval=%ds",
+              config.enable_eviction ? "yes" : "no", config.eviction_interval);
     write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Auth: user=%s", config.default_user);
     
     signal(SIGINT, signal_handler);
@@ -195,6 +230,7 @@ int main(int argc, char** argv) {
     printf("  Workers: %d\n", config.workers);
     printf("  Max Memory: %ld MB\n", config.max_memory_mb);
     printf("  Default User: %s\n", config.default_user);
+    printf("  Eviction: %s (interval: %ds)\n", config.enable_eviction ? "enabled" : "disabled", config.eviction_interval);
     
     while (!global_server.shutdown_requested) {
         sleep(1);

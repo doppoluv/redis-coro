@@ -260,9 +260,10 @@ static char* handle_stats(Server* server) {
     int64_t used_mb = server->store.used_memory / (1024 * 1024);
     int64_t max_mb = server->store.max_memory / (1024 * 1024);
     double mem_percent = (double)server->store.used_memory / server->store.max_memory * 100.0;
+    uint64_t total_entries = server->store.total_entries;
     pthread_mutex_unlock(&server->store.memory_lock);
     
-    char lines[20][256];
+    char lines[25][256];
     int line_count = 0;
     
     sprintf(lines[line_count++], "REPA Statistics");
@@ -281,7 +282,12 @@ static char* handle_stats(Server* server) {
     } else {
         sprintf(lines[line_count++], "  used: %ld bytes / %ld MiB (%.3f%%)", server->store.used_memory, max_mb, mem_percent);
     }
-    sprintf(lines[line_count++], "4. Connections");
+    sprintf(lines[line_count++], "  total_entries: %lu", total_entries);
+    sprintf(lines[line_count++], "4. Eviction");
+    sprintf(lines[line_count++], "  evictions: %lu", server->stats.evictions);
+    sprintf(lines[line_count++], "  expired_removals: %lu", server->stats.expired_removals);
+    sprintf(lines[line_count++], "  eviction_enabled: %s", server->config.enable_eviction ? "yes" : "no");
+    sprintf(lines[line_count++], "5. Connections");
     sprintf(lines[line_count++], "  current: %lu", server->stats.current_connections);
     sprintf(lines[line_count++], "  total: %lu", server->stats.total_connections);
     sprintf(lines[line_count++], "  uptime: %dh %dm %ds", hours, minutes, seconds);

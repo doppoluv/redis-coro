@@ -25,6 +25,8 @@ typedef struct {
     char* log_output;
     char* default_user;
     char* default_password;
+    bool enable_eviction;
+    int eviction_interval;
 } ServerConfig;
 
 // Структура бакета 
@@ -32,7 +34,11 @@ typedef struct KVEntry {
     char* key;
     char* value;
     time_t expire_at;
+    time_t last_access;
+    uint64_t access_count;
     struct KVEntry* next;
+    struct KVEntry* lru_prev;
+    struct KVEntry* lru_next;
 } KVEntry;
 
 // Структура хэш таблицы
@@ -42,7 +48,21 @@ typedef struct {
     int64_t used_memory;
     int64_t max_memory;
     pthread_mutex_t memory_lock;
+    
+    // LRU список
+    KVEntry* lru_head;
+    KVEntry* lru_tail;
+    pthread_mutex_t lru_lock;
+    uint64_t total_entries;
 } KVStore;
+
+// Поток вытеснения
+typedef struct {
+    pthread_t thread;
+    bool running;
+    int check_interval_sec;
+    struct Server* server;
+} EvictionThread;
 
 // Статистика работы сервера (STATS)
 typedef struct {
@@ -54,6 +74,8 @@ typedef struct {
     uint64_t cache_misses;
     uint64_t total_connections;
     uint64_t current_connections;
+    uint64_t evictions;
+    uint64_t expired_removals;
     time_t start_time;
     pthread_mutex_t stats_lock;
 } ServerStats;
@@ -77,11 +99,12 @@ typedef struct {
 } WorkerPool;
 
 // Структура сервера
-typedef struct {
+typedef struct Server {
     ServerConfig config;
     KVStore store;
     ServerStats stats;
     WorkerPool workers;
+    EvictionThread eviction;
     volatile bool shutdown_requested;
 } Server;
 
@@ -97,6 +120,15 @@ char* kvstore_get(KVStore* store, const char* key);
 int kvstore_del(KVStore* store, const char* key);
 int kvstore_expire(KVStore* store, const char* key, int seconds);
 int kvstore_ttl(KVStore* store, const char* key);
+
+void kvstore_lru_touch(KVStore* store, KVEntry* entry);
+void kvstore_lru_remove(KVStore* store, KVEntry* entry);
+void kvstore_lru_add(KVStore* store, KVEntry* entry);
+int kvstore_evict_lru(KVStore* store, int count);
+int kvstore_cleanup_expired(KVStore* store);
+
+int eviction_thread_start(EvictionThread* et, Server* server);
+void eviction_thread_stop(EvictionThread* et);
 
 void stats_init(ServerStats* stats);
 void stats_increment(ServerStats* stats, const char* counter);
