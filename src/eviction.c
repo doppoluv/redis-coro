@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <signal.h>
 #include <sys/syscall.h>
+#include <string.h>
 
 static void* eviction_thread_func(void* arg) {
     Server* server = (Server*)arg;
