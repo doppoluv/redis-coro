@@ -5,6 +5,12 @@
 #include <stdio.h>
 #include <stdarg.h>
 
+#define log_debug(...) {write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, __VA_ARGS__);}
+#define log_info(...) {write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, __VA_ARGS__);}
+#define log_warning(...) {write_log(FILESTREAM, LOG_WARNING, __FILE__, __LINE__, __VA_ARGS__);}
+#define log_error(...) {write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, __VA_ARGS__);}
+#define log_fatal(...) {write_log(FILESTREAM, LOG_FATAL, __FILE__, __LINE__, __VA_ARGS__);}
+
 typedef enum {
     LOG_DEBUG = 1,
     LOG_INFO,

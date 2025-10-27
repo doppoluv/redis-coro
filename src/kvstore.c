@@ -33,7 +33,7 @@ int kvstore_init(KVStore* store, int64_t max_memory_mb) {
     store->lru_tail = NULL;
     store->total_entries = 0;
     
-    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "KVStore initialized: max_memory=%ld MB", max_memory_mb);
+    log_info("KVStore initialized: max_memory=%ld MB", max_memory_mb);
     return 0;
 }
 
@@ -57,7 +57,7 @@ void kvstore_destroy(KVStore* store) {
     
     pthread_mutex_destroy(&store->memory_lock);
     pthread_mutex_destroy(&store->lru_lock);
-    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "KVStore destroyed");
+    log_info("KVStore destroyed");
 }
 
 // Добавление в начало LRU списка
@@ -145,8 +145,7 @@ int kvstore_evict_lru(KVStore* store, int count) {
                 store->total_entries--;
                 pthread_mutex_unlock(&store->memory_lock);
                 
-                write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Evicted key: %s (age: %lds)", 
-                          entry->key, time(NULL) - entry->last_access);
+                log_debug("Evicted key: %s (age: %lds)", entry->key, time(NULL) - entry->last_access);
                 
                 // Удаляем из LRU списка
                 if (entry->lru_prev) {
@@ -180,7 +179,7 @@ int kvstore_evict_lru(KVStore* store, int count) {
     pthread_mutex_unlock(&store->lru_lock);
     
     if (evicted > 0) {
-        write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "LRU eviction: removed %d entries", evicted);
+        log_info("LRU eviction: removed %d entries", evicted);
     }
     
     return evicted;
@@ -218,7 +217,7 @@ int kvstore_cleanup_expired(KVStore* store) {
                 store->total_entries--;
                 pthread_mutex_unlock(&store->memory_lock);
                 
-                write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Expired key: %s", entry->key);
+                log_debug("Expired key: %s", entry->key);
                 
                 free(entry->key);
                 free(entry->value);
@@ -236,7 +235,7 @@ int kvstore_cleanup_expired(KVStore* store) {
     }
     
     if (cleaned > 0) {
-        write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "TTL cleanup: removed %d expired entries", cleaned);
+        log_info("TTL cleanup: removed %d expired entries", cleaned);
     }
     
     return cleaned;
@@ -294,12 +293,12 @@ int kvstore_set(KVStore* store, const char* key, const char* value, int ttl) {
             to_evict = 5;
         }
 
-        write_log(FILESTREAM, LOG_WARNING, __FILE__, __LINE__, "Memory limit approaching, evicting %d entries", to_evict);
+        log_warning("Memory limit approaching, evicting %d entries", to_evict);
         
         int evicted = kvstore_evict_lru(store, to_evict);
         
         if (evicted == 0) {
-            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Failed to evict entries, memory limit reached");
+            log_error("Failed to evict entries, memory limit reached");
             return -1;
         }
         

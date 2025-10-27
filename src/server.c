@@ -22,7 +22,7 @@ typedef struct {
 static void worker_cleanup(void* arg) {
     WorkerCleanupData* data = (WorkerCleanupData*)arg;
     
-    write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Worker cleanup: closing client fd=%d", data->client_fd);
+    log_debug("Worker cleanup: closing client fd=%d", data->client_fd);
     
     // Закрываем клиентский сокет, если он открыт
     if (data->client_fd > 0) {
@@ -79,7 +79,7 @@ static int is_complete_command(const char* buf, int len) {
 // Функция обработки клиента
 static void handle_client(Server* server, int fd) {
     Client client = {.fd = fd, .authenticated = false, .read_pos = 0};
-    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Client connected: fd=%d", fd);
+    log_info("Client connected: fd=%d", fd);
     
     pthread_mutex_lock(&server->stats.stats_lock);
     server->stats.current_connections++;
@@ -105,7 +105,7 @@ static void handle_client(Server* server, int fd) {
         client.read_pos += n;
         client.read_buffer[client.read_pos] = '\0';
         
-        write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Received %zd bytes, buffer has %d bytes", n, client.read_pos);
+        log_debug("Received %zd bytes, buffer has %d bytes", n, client.read_pos);
         
         // Обрабатываем все полные команды
         while (client.read_pos > 0) {
@@ -115,7 +115,7 @@ static void handle_client(Server* server, int fd) {
                 break;
             }
             
-            write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Processing command: %d bytes", cmd_len);
+            log_debug("Processing command: %d bytes", cmd_len);
 
             char* resp = process_command(server, &client, client.read_buffer, cmd_len);
             if (resp) {
@@ -133,7 +133,7 @@ static void handle_client(Server* server, int fd) {
         }
         
         if (client.read_pos >= (int)sizeof(client.read_buffer) - 1) {
-            write_log(FILESTREAM, LOG_WARNING, __FILE__, __LINE__, "Buffer overflow");
+            log_warning("Buffer overflow");
             break;
         }
     }
@@ -144,7 +144,7 @@ static void handle_client(Server* server, int fd) {
     pthread_mutex_unlock(&server->stats.stats_lock);
     
     close(fd);
-    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Client disconnected: fd=%d", fd);
+    log_info("Client disconnected: fd=%d", fd);
 }
 
 // Поточная функция 
@@ -154,7 +154,7 @@ static void* worker_thread(void* arg) {
 
     pthread_cleanup_push(worker_cleanup, &cleanup_data);
     
-    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Worker started: tid=%ld", pthread_self());
+    log_info("Worker started: tid=%ld", pthread_self());
     
     while (!server->shutdown_requested) {
         pthread_testcancel();
@@ -193,7 +193,7 @@ static void* worker_thread(void* arg) {
         cleanup_data.client_fd = -1;
     }
     
-    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Worker finished: tid=%ld", pthread_self());
+    log_info("Worker finished: tid=%ld", pthread_self());
     
     pthread_cleanup_pop(1);
     
@@ -211,7 +211,7 @@ int server_init(Server* server, ServerConfig* config) {
     
     stats_init(&server->stats);
     
-    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Server initialized: port=%d, workers=%d", config->port, config->workers);
+    log_info("Server initialized: port=%d, workers=%d", config->port, config->workers);
     return 0;
 }
 
@@ -240,7 +240,7 @@ int server_start(Server* server) {
         return -1;
     }
     
-    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Listening on port %d", server->config.port);
+    log_info("Listening on port %d", server->config.port);
     
     server->workers.listen_fd = fd;
     server->workers.running = true;
@@ -250,21 +250,21 @@ int server_start(Server* server) {
     server->workers.count = server->config.workers;
     for (int i = 0; i < server->workers.count; i++) {
         if (pthread_create(&server->workers.threads[i], NULL, worker_thread, server) != 0) {
-            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Failed to create worker %d", i);
+            log_error("Failed to create worker %d", i);
             server->workers.count = i;
             return -1;
         }
     }
     
-    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Started %d workers", server->workers.count);
+    log_info("Started %d workers", server->workers.count);
     
     // Запускаем поток вытеснения
     if (server->config.enable_eviction) {
         if (eviction_thread_start(&server->eviction, server) != 0) {
-            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Failed to start eviction thread");
+            log_error("Failed to start eviction thread");
             // продолжаем без eviction
         } else {
-            write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Eviction thread started");
+            log_info("Eviction thread started");
         }
     }
     
@@ -273,7 +273,7 @@ int server_start(Server* server) {
 
 // Завершение работы сервера
 void server_shutdown(Server* server) {
-    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Graceful Shutdown:");
+    log_info("Graceful Shutdown:");
     
     server->shutdown_requested = true;
     
@@ -287,7 +287,7 @@ void server_shutdown(Server* server) {
         shutdown(server->workers.listen_fd, SHUT_RDWR);
         close(server->workers.listen_fd);
         server->workers.listen_fd = -1;
-        write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Listener socket closed");
+        log_info("Listener socket closed");
     }
     
     struct timespec timeout;
@@ -301,36 +301,36 @@ void server_shutdown(Server* server) {
         int ret = pthread_timedjoin_np(tid, &retval, &timeout);
         
         if (ret == 0) {
-            write_log(FILESTREAM, LOG_DEBUG, __FILE__, __LINE__, "Worker %d (tid=%ld) finished gracefully: retval=%p", i, tid, retval);
+            log_debug("Worker %d (tid=%ld) finished gracefully: retval=%p", i, tid, retval);
         } else if (ret == ETIMEDOUT) {
             int cancel_ret = pthread_cancel(tid);
             if (cancel_ret != 0) {
-                write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Worker %d (tid=%ld) pthread_cancel() failed: %s", i, tid, strerror(cancel_ret));
+                log_error("Worker %d (tid=%ld) pthread_cancel() failed: %s", i, tid, strerror(cancel_ret));
             }
             
             int join_ret = pthread_join(tid, &retval);
             if (join_ret == 0) {
-                write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Worker %d (tid=%ld) cancelled and joined successfully", i, tid);
+                log_info("Worker %d (tid=%ld) cancelled and joined successfully", i, tid);
             } else {
-                write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Worker %d (tid=%ld) still alive after cancel, using tgkill(SIGKILL)", i, tid);
+                log_error("Worker %d (tid=%ld) still alive after cancel, using tgkill(SIGKILL)", i, tid);
                 
                 pid_t pid = getpid();
                 pid_t kernel_tid = (pid_t)tid;
                 
                 int kill_ret = syscall(SYS_tgkill, pid, kernel_tid, SIGKILL);
                 if (kill_ret == 0) {
-                    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Worker %d (tid=%ld) killed via SIGKILL", i, tid);
+                    log_info("Worker %d (tid=%ld) killed via SIGKILL", i, tid);
                     pthread_join(tid, NULL);
                 }
             }
         } else if (ret == ESRCH) {
-            write_log(FILESTREAM, LOG_WARNING, __FILE__, __LINE__, "Worker %d (tid=%ld) not found (ESRCH)", i, tid);
+            log_warning("Worker %d (tid=%ld) not found (ESRCH)", i, tid);
         } else if (ret == EINVAL) {
-            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Worker %d (tid=%ld) invalid thread or detached (EINVAL)", i, tid);
+            log_error("Worker %d (tid=%ld) invalid thread or detached (EINVAL)", i, tid);
         } else if (ret == EDEADLK) {
-            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Worker %d (tid=%ld) deadlock detected (EDEADLK)", i, tid);
+            log_error("Worker %d (tid=%ld) deadlock detected (EDEADLK)", i, tid);
         } else {
-            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Worker %d (tid=%ld) unknown join error: %d (%s)", i, tid, ret, strerror(ret));
+            log_error("Worker %d (tid=%ld) unknown join error: %d (%s)", i, tid, ret, strerror(ret));
         }
     }
 }
@@ -339,5 +339,5 @@ void server_destroy(Server* server) {
     kvstore_destroy(&server->store);
     pthread_mutex_destroy(&server->workers.accept_lock);
     pthread_mutex_destroy(&server->stats.stats_lock);
-    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Server destroyed");
+    log_info("Server destroyed");
 }

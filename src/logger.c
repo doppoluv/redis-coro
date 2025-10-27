@@ -13,14 +13,14 @@ static char *log_file_path = NULL;
 
 int init_logger(char* path, int file_size_limit_kb) {
     if (logger_initialized) {
-        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Logger table already initialized");
+        log_error("Logger table already initialized");
         return 1;
     }
 
     if (path && *path != '\0') {
         log_file = fopen(path, "a");
         if (!log_file) {
-            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Have no permissions for file %s\n", path);
+            log_error("Have no permissions for file %s\n", path);
             return 1;
         }
         log_file_path = strdup(path);
@@ -33,7 +33,7 @@ int init_logger(char* path, int file_size_limit_kb) {
 
 int fini_logger(void) {
     if (!logger_initialized) {
-        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Logger already finished");
+        log_error("Logger already finished");
         return 1;
     }
     if (log_file) {
@@ -80,8 +80,7 @@ int write_log(OutputStream stream, LogLevel level, char* filename, int line_numb
     
     const char* level_names[] = {"", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"};
     
-    fprintf(output, "%s %s:%d [%d] | %s: ", 
-            time_buffer, filename, line_number, getpid(), level_names[level]);
+    fprintf(output, "%s %s:%d [%d] | %s: ", time_buffer, filename, line_number, getpid(), level_names[level]);
     
     va_list args;
     va_start(args, format);

@@ -17,13 +17,13 @@ static int is_initialized = 0;
 
 int create_config_table(void) {
     if (is_initialized) {
-        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Config table already initialized");
+        log_error("Config table already initialized");
         return 1;
     }
 
     config_table = calloc(MAX_VARIABLES, sizeof(ConfigVariable));
     if (!config_table) {
-        write_log(FILESTREAM, LOG_FATAL, __FILE__, __LINE__, "Failed to allocate config table");
+        log_fatal("Failed to allocate config table");
         return 1;
     }
 
@@ -34,7 +34,7 @@ int create_config_table(void) {
 
 int destroy_config_table(void) {
     if (!is_initialized) {
-        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Config table already destroyed");
+        log_error("Config table already destroyed");
         return 1;
     }
 
@@ -116,7 +116,7 @@ static int parse_line(const char* line) {
 
     char* eq = strchr(buffer, '=');
     if (!eq) {
-        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Syntax error in config: %s", buffer);
+        log_error("Syntax error in config: %s", buffer);
         return 1;
     }
     *eq = '\0';
@@ -126,20 +126,20 @@ static int parse_line(const char* line) {
     trim(value);
 
     if (!is_valid_key(name)) {
-        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Invalid variable name: %s", name);
+        log_error("Invalid variable name: %s", name);
         return 1;
     }
 
     ConfigVariable var = { .name = strdup(name), .description = NULL, .count = 1 };
     if (!var.name) {
-        write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Failed to allocate memory for variable name");
+        log_error("Failed to allocate memory for variable name");
         return 1;
     }
 
     if (value[0] == '[') {
         char* end = strchr(value, ']');
         if (!end) {
-            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Invalid array syntax: %s", value);
+            log_error("Invalid array syntax: %s", value);
             free(var.name);
             return 1;
         }
@@ -148,7 +148,7 @@ static int parse_line(const char* line) {
         char* items = value + 1;
         char* items_copy = strdup(items);
         if (!items_copy) {
-            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Failed to allocate memory for items copy");
+            log_error("Failed to allocate memory for items copy");
             free(var.name);
             return 1;
         }
@@ -163,7 +163,7 @@ static int parse_line(const char* line) {
         free(items_copy);
 
         if (var.count == 0) {
-            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Empty array: %s", value);
+            log_error("Empty array: %s", value);
             free(var.name);
             return 1;
         }
@@ -180,7 +180,7 @@ static int parse_line(const char* line) {
 
             var.data.string[i] = strdup(token);
             if (!var.data.string[i]) {
-                write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Failed to allocate memory for string");
+                log_error("Failed to allocate memory for string");
                 while (i > 0) free(var.data.string[--i]);
                 free(var.data.string);
                 free(var.name);
@@ -234,9 +234,9 @@ int parse_config(const char* path) {
     FILE* file = fopen(path, "r");
     if (!file) {
         if (errno == EACCES) {
-            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "Have no permissions for file %s", path);
+            log_error("Have no permissions for file %s", path);
         } else {
-            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, "File %s not found", path);
+            log_error("File %s not found", path);
         }
         return 1;
     }
@@ -246,8 +246,7 @@ int parse_config(const char* path) {
     while (fgets(line, sizeof(line), file)) {
         line_num++;
         if (parse_line(line) != 0) {
-            write_log(FILESTREAM, LOG_ERROR, __FILE__, __LINE__, 
-                     "Configuration file %s has syntax error at %d: %s", path, line_num, line);
+            log_error("Configuration file %s has syntax error at %d: %s", path, line_num, line);
         }
     }
 

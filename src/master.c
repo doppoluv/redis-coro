@@ -14,7 +14,7 @@ static void signal_handler(int sig) {
     if (sig == SIGINT || sig == SIGTERM || sig == SIGQUIT) {
         if (!shutdown_signal_received) {
             shutdown_signal_received = 1;
-            write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Received shutdown signal (SIG%d)", sig);
+            log_info("Received shutdown signal (SIG%d)", sig);
             global_server.shutdown_requested = true;
         }
     }
@@ -201,25 +201,23 @@ int main(int argc, char** argv) {
         return 1;
     }
     
-    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Repa Server Starting:");
-    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Config: port=%d, workers=%d, max_memory=%ldMB, ttl=%d",
-              config.port, config.workers, config.max_memory_mb, config.default_ttl);
-    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Eviction: enabled=%s, interval=%ds",
-              config.enable_eviction ? "yes" : "no", config.eviction_interval);
-    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Auth: user=%s", config.default_user);
+    log_info("Repa Server Starting:");
+    log_info("Config: port=%d, workers=%d, max_memory=%ldMB, ttl=%d", config.port, config.workers, config.max_memory_mb, config.default_ttl);
+    log_info("Eviction: enabled=%s, interval=%ds", config.enable_eviction ? "yes" : "no", config.eviction_interval);
+    log_info("Auth: user=%s", config.default_user);
     
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
     signal(SIGQUIT, signal_handler);
 
     if (server_init(&global_server, &config) != 0) {
-        write_log(FILESTREAM, LOG_FATAL, __FILE__, __LINE__, "Failed to initialize server");
+        log_fatal("Failed to initialize server");
         fini_logger();
         return 1;
     }
 
     if (server_start(&global_server) != 0) {
-        write_log(FILESTREAM, LOG_FATAL, __FILE__, __LINE__, "Failed to start server");
+        log_fatal("Failed to start server");
         server_destroy(&global_server);
         fini_logger();
         return 1;
@@ -239,7 +237,7 @@ int main(int argc, char** argv) {
     printf("\nShutting down...\n");
     server_shutdown(&global_server);
     server_destroy(&global_server);
-    write_log(FILESTREAM, LOG_INFO, __FILE__, __LINE__, "Repa Server Stopped");
+    log_info("Repa Server Stopped");
     fini_logger();
     printf("Server stopped.\n");
     return 0;
