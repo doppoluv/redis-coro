@@ -341,12 +341,15 @@ EXIT
 
 Логирование по умолчанию происходит в файле repa.log
 Можно настроить файл и уровень логов с помощью конфига:
+
 ```conf
 log_level = info
 log_output = repa.log
 ```
 
-Пример логов:
+И установить DEBUG level с помощью аргумента --verbose при запуске сервера ./repa
+
+Пример логов ./repa --verbose:
 ```log
 2025-11-03T04:25:34(UTC) src/master.c:204 [39846] | INFO: Repa Server Starting:
 2025-11-03T04:25:34(UTC) src/master.c:205 [39846] | INFO: Config: port=23209, workers=2, max_memory=256MB, ttl=0

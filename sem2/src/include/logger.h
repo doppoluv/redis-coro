@@ -28,5 +28,8 @@ typedef enum {
 int init_logger(char* path, int file_size_limit);
 int fini_logger(void);
 int write_log(OutputStream stream, LogLevel level, char* filename, int line_number, char* format, ...);
+void set_log_level(LogLevel level);
+void set_log_level_from_string(const char* level_str);
+LogLevel get_log_level(void);
 
 #endif // LOGGER_H

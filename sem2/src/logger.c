@@ -10,17 +10,18 @@ static FILE *log_file = NULL;
 static int logger_initialized = 0;
 static int file_size_limit = 0;
 static char *log_file_path = NULL;
+static LogLevel current_log_level = LOG_INFO;
 
 int init_logger(char* path, int file_size_limit_kb) {
     if (logger_initialized) {
-        log_error("Logger table already initialized");
+        fprintf(stderr, "Logger table already initialized\n");
         return 1;
     }
 
     if (path && *path != '\0') {
         log_file = fopen(path, "a");
         if (!log_file) {
-            log_error("Have no permissions for file %s\n", path);
+            fprintf(stderr, "Have no permissions for file %s\n", path);
             return 1;
         }
         log_file_path = strdup(path);
@@ -33,7 +34,7 @@ int init_logger(char* path, int file_size_limit_kb) {
 
 int fini_logger(void) {
     if (!logger_initialized) {
-        log_error("Logger already finished");
+        fprintf(stderr, "Logger already finished\n");
         return 1;
     }
     if (log_file) {
@@ -49,7 +50,40 @@ int fini_logger(void) {
     return 0;
 }
 
+void set_log_level(LogLevel level) {
+    current_log_level = level;
+}
+
+void set_log_level_from_string(const char* level_str) {
+    if (!level_str) {
+        current_log_level = LOG_INFO;
+        return;
+    }
+    
+    if (strcasecmp(level_str, "debug") == 0) {
+        current_log_level = LOG_DEBUG;
+    } else if (strcasecmp(level_str, "info") == 0) {
+        current_log_level = LOG_INFO;
+    } else if (strcasecmp(level_str, "warning") == 0 || strcasecmp(level_str, "warn") == 0) {
+        current_log_level = LOG_WARNING;
+    } else if (strcasecmp(level_str, "error") == 0) {
+        current_log_level = LOG_ERROR;
+    } else if (strcasecmp(level_str, "fatal") == 0) {
+        current_log_level = LOG_FATAL;
+    } else {
+        current_log_level = LOG_INFO;
+    }
+}
+
+LogLevel get_log_level(void) {
+    return current_log_level;
+}
+
 int write_log(OutputStream stream, LogLevel level, char* filename, int line_number, char* format, ...) {
+    if (level < current_log_level) {
+        return 0;
+    }
+    
     time_t current_time = get_time();
     struct tm *tm_info = gmtime(&current_time);
     char time_buffer[30];

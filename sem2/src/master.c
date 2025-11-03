@@ -200,7 +200,9 @@ int main(int argc, char** argv) {
         fprintf(stderr, "Failed to initialize logger\n");
         return 1;
     }
-    
+
+    set_log_level_from_string(config.log_level);
+
     log_info("Repa Server Starting:");
     log_info("Config: port=%d, workers=%d, max_memory=%ldMB, ttl=%d", config.port, config.workers, config.max_memory_mb, config.default_ttl);
     log_info("Eviction: enabled=%s, interval=%ds", config.enable_eviction ? "yes" : "no", config.eviction_interval);
