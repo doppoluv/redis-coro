@@ -323,3 +323,64 @@ OK
 "Hello"
 127.0.0.1:23209> EXIT
 ```
+
+### История команд клиента
+
+История сохраняется в файле repactl_history
+
+```
+HELP
+PING
+SET 1 1
+GET 1
+EXIT
+
+```
+
+## Логирование
+
+Логирование по умолчанию происходит в файле repa.log
+Можно настроить файл и уровень логов с помощью конфига:
+```conf
+log_level = info
+log_output = repa.log
+```
+
+Пример логов:
+```log
+2025-11-03T04:25:34(UTC) src/master.c:204 [39846] | INFO: Repa Server Starting:
+2025-11-03T04:25:34(UTC) src/master.c:205 [39846] | INFO: Config: port=23209, workers=2, max_memory=256MB, ttl=0
+2025-11-03T04:25:34(UTC) src/master.c:206 [39846] | INFO: Eviction: enabled=yes, interval=10s
+2025-11-03T04:25:34(UTC) src/master.c:207 [39846] | INFO: Auth: user=admin
+2025-11-03T04:25:34(UTC) src/kvstore.c:36 [39846] | INFO: KVStore initialized: max_memory=256 MB
+2025-11-03T04:25:34(UTC) src/server.c:214 [39846] | INFO: Server initialized: port=23209, workers=2
+2025-11-03T04:25:34(UTC) src/server.c:243 [39846] | INFO: Listening on port 23209
+2025-11-03T04:25:34(UTC) src/server.c:259 [39846] | INFO: Started 2 workers
+2025-11-03T04:25:34(UTC) src/server.c:157 [39846] | INFO: Worker started: tid=123186630882880
+2025-11-03T04:25:34(UTC) src/server.c:157 [39846] | INFO: Worker started: tid=123186622490176
+2025-11-03T04:25:34(UTC) src/eviction.c:14 [39846] | INFO: Eviction thread started (interval: 10s)
+2025-11-03T04:25:34(UTC) src/server.c:267 [39846] | INFO: Eviction thread started
+2025-11-03T04:25:43(UTC) src/server.c:82 [39846] | INFO: Client connected: fd=5
+2025-11-03T04:25:43(UTC) src/server.c:108 [39846] | DEBUG: Received 36 bytes, buffer has 36 bytes
+2025-11-03T04:25:43(UTC) src/server.c:118 [39846] | DEBUG: Processing command: 36 bytes
+2025-11-03T04:25:44(UTC) src/eviction.c:43 [39846] | DEBUG: Memory usage: 0.0% (0 / 268435456 bytes)
+2025-11-03T04:25:45(UTC) src/server.c:147 [39846] | INFO: Client disconnected: fd=5
+2025-11-03T04:25:54(UTC) src/eviction.c:43 [39846] | DEBUG: Memory usage: 0.0% (0 / 268435456 bytes)
+2025-11-03T04:25:55(UTC) src/server.c:82 [39846] | INFO: Client connected: fd=6
+2025-11-03T04:25:55(UTC) src/server.c:108 [39846] | DEBUG: Received 36 bytes, buffer has 36 bytes
+2025-11-03T04:25:55(UTC) src/server.c:118 [39846] | DEBUG: Processing command: 36 bytes
+2025-11-03T04:25:58(UTC) src/master.c:17 [39846] | INFO: Received shutdown signal (SIG2)
+2025-11-03T04:25:58(UTC) src/server.c:276 [39846] | INFO: Graceful Shutdown:
+2025-11-03T04:25:58(UTC) src/eviction.c:86 [39846] | INFO: Stopping eviction thread..
+2025-11-03T04:25:58(UTC) src/eviction.c:64 [39846] | INFO: Eviction thread stopped
+2025-11-03T04:25:58(UTC) src/eviction.c:98 [39846] | INFO: Eviction thread stopped gracefully
+2025-11-03T04:25:58(UTC) src/server.c:290 [39846] | INFO: Listener socket closed
+2025-11-03T04:25:58(UTC) src/server.c:196 [39846] | INFO: Worker finished: tid=123186630882880
+2025-11-03T04:25:58(UTC) src/server.c:25 [39846] | DEBUG: Worker cleanup: closing client fd=-1
+2025-11-03T04:25:58(UTC) src/server.c:304 [39846] | DEBUG: Worker 0 (tid=123186630882880) finished gracefully: retval=(nil)
+2025-11-03T04:26:04(UTC) src/server.c:25 [39846] | DEBUG: Worker cleanup: closing client fd=6
+2025-11-03T04:26:04(UTC) src/server.c:313 [39846] | INFO: Worker 1 (tid=123186622490176) cancelled and joined successfully
+2025-11-03T04:26:04(UTC) src/kvstore.c:60 [39846] | INFO: KVStore destroyed
+2025-11-03T04:26:04(UTC) src/server.c:342 [39846] | INFO: Server destroyed
+2025-11-03T04:26:04(UTC) src/master.c:240 [39846] | INFO: Repa Server Stopped
+```
