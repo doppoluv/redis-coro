@@ -10,6 +10,10 @@
 #include <time.h>
 #include <signal.h>
 #include <sys/syscall.h>
+#include <sys/uio.h>
+#include <netinet/tcp.h>
+
+#define MAX_PIPELINE_RESPONSES 100
 
 extern char* process_command(Server* server, Client* client, const char* buffer, int len);
 
@@ -85,6 +89,10 @@ static void handle_client(Server* server, int fd) {
     server->stats.current_connections++;
     pthread_mutex_unlock(&server->stats.stats_lock);
     
+    // Буфер для накопления ответов
+    char* response_buffer[MAX_PIPELINE_RESPONSES];
+    int response_count = 0;
+    
     while (!server->shutdown_requested) {
         pthread_testcancel();
         
@@ -105,31 +113,58 @@ static void handle_client(Server* server, int fd) {
         client.read_pos += n;
         client.read_buffer[client.read_pos] = '\0';
         
-        log_debug("Received %zd bytes, buffer has %d bytes", n, client.read_pos);
+        // log_debug("Received %zd bytes, buffer has %d bytes", n, client.read_pos);
         
-        // Обрабатываем все полные команды
-        while (client.read_pos > 0) {
+        // Обрабатываем все доступные команды
+        response_count = 0;
+        while (client.read_pos > 0 && response_count < MAX_PIPELINE_RESPONSES) {
             int cmd_len = is_complete_command(client.read_buffer, client.read_pos);
             
             if (cmd_len == 0) {
                 break;
             }
             
-            log_debug("Processing command: %d bytes", cmd_len);
+            // log_debug("Processing command: %d bytes", cmd_len);
 
             char* resp = process_command(server, &client, client.read_buffer, cmd_len);
             if (resp) {
-                ssize_t n = write(fd, resp, strlen(resp));
-                if (n < 0) {
-                    free(resp);
-                    perror("write");
-                }
-                free(resp);
+                response_buffer[response_count++] = resp;
             }
             
             // Сдвигаем буфер после обработки команды
             memmove(client.read_buffer, client.read_buffer + cmd_len, client.read_pos - cmd_len);
             client.read_pos -= cmd_len;
+        }
+        
+        // Отправляем все ответы
+        if (response_count > 0) {
+            if (response_count == 1) {
+                write(fd, response_buffer[0], strlen(response_buffer[0]));
+                free(response_buffer[0]);
+            } else {
+                struct iovec iov[MAX_PIPELINE_RESPONSES];
+                size_t total_len = 0;
+                
+                for (int i = 0; i < response_count; i++) {
+                    iov[i].iov_base = response_buffer[i];
+                    iov[i].iov_len = strlen(response_buffer[i]);
+                    total_len += iov[i].iov_len;
+                }
+                
+                // log_debug("Sending batch of %d responses", response_count);
+                
+                ssize_t written = writev(fd, iov, response_count);
+                if (written < 0) {
+                    log_error("writev failed: %s", strerror(errno));
+                }
+                
+                // Освобождаем память
+                for (int i = 0; i < response_count; i++) {
+                    free(response_buffer[i]);
+                }
+            }
+            
+            response_count = 0;
         }
         
         if (client.read_pos >= (int)sizeof(client.read_buffer) - 1) {
@@ -224,6 +259,9 @@ int server_start(Server* server) {
     // Устанавливаем SO_REUSEADDR для повторного использования адреса
     int opt = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    
+    // Отключаем задержку
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &opt, sizeof(opt));
     
     struct sockaddr_in addr = {0};
     addr.sin_family = AF_INET;
