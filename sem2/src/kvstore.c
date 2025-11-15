@@ -60,10 +60,8 @@ void kvstore_destroy(KVStore* store) {
     log_info("KVStore destroyed");
 }
 
-// Добавление в начало LRU списка
-void kvstore_lru_add(KVStore* store, KVEntry* entry) {
-    pthread_mutex_lock(&store->lru_lock);
-    
+// Добавление в начало LRU списка (вызывается с захваченным lru_lock)
+static void lru_add_locked(KVStore* store, KVEntry* entry) {
     entry->lru_prev = NULL;
     entry->lru_next = store->lru_head;
     
@@ -75,14 +73,16 @@ void kvstore_lru_add(KVStore* store, KVEntry* entry) {
     if (!store->lru_tail) {
         store->lru_tail = entry;
     }
-    
+}
+
+void kvstore_lru_add(KVStore* store, KVEntry* entry) {
+    pthread_mutex_lock(&store->lru_lock);
+    lru_add_locked(store, entry);
     pthread_mutex_unlock(&store->lru_lock);
 }
 
-// Уддаление записи из LRU списка
-void kvstore_lru_remove(KVStore* store, KVEntry* entry) {
-    pthread_mutex_lock(&store->lru_lock);
-    
+// Удаление записи из LRU списка (вызывается с захваченным lru_lock)
+static void lru_remove_locked(KVStore* store, KVEntry* entry) {
     if (entry->lru_prev) {
         entry->lru_prev->lru_next = entry->lru_next;
     } else {
@@ -97,47 +97,121 @@ void kvstore_lru_remove(KVStore* store, KVEntry* entry) {
     
     entry->lru_prev = NULL;
     entry->lru_next = NULL;
-    
+}
+
+void kvstore_lru_remove(KVStore* store, KVEntry* entry) {
+    pthread_mutex_lock(&store->lru_lock);
+    lru_remove_locked(store, entry);
     pthread_mutex_unlock(&store->lru_lock);
 }
 
 // Обновление access time
-void kvstore_lru_touch(KVStore* store, KVEntry* entry) {
+void kvstore_lru_touch(KVEntry* entry) {
     entry->last_access = time(NULL);
-    entry->access_count++;
-
-    // Перенос запииси в начало списка
-    kvstore_lru_remove(store, entry);
-    kvstore_lru_add(store, entry);
+    __atomic_add_fetch(&entry->access_count, 1, __ATOMIC_RELAXED);
 }
 
 // Вытеснение count записей по LRU
 int kvstore_evict_lru(KVStore* store, int count) {
+    if (count <= 0) {
+        return 0;
+    }
+
     int evicted = 0;
+    time_t now = time(NULL);
     
-    pthread_mutex_lock(&store->lru_lock);
+    EvictCandidate* candidates = malloc(count * 2 * sizeof(EvictCandidate));
+    if (!candidates) {
+        log_error("Failed to allocate candidates array");
+        return 0;
+    }
     
-    // Идем от самых старыъ записей
-    KVEntry* entry = store->lru_tail;
+    int candidate_count = 0;
     
-    while (entry && evicted < count) {
-        KVEntry* prev = entry->lru_prev;
+    // Собираем кандидатов
+    time_t min_age = 5; 
+    for (int attempt = 0; attempt < 3 && candidate_count < count; attempt++) {
+        for (int i = 0; i < HASH_TABLE_SIZE && candidate_count < count * 2; i++) {
+            pthread_rwlock_rdlock(&store->locks[i]);
+            
+            KVEntry* entry = store->buckets[i];
+            while (entry && candidate_count < count * 2) {
+                time_t age = now - entry->last_access;
+                
+                if (age >= min_age) {
+                    candidates[candidate_count].key_copy = strdup(entry->key);
+                    if (candidates[candidate_count].key_copy) {
+                        candidates[candidate_count].index = i;
+                        candidates[candidate_count].age = age;
+                        candidate_count++;
+                    }
+                }
+                
+                entry = entry->next;
+            }
+            
+            pthread_rwlock_unlock(&store->locks[i]);
+        }
         
-        unsigned int index = hash(entry->key);
+        // Если нашли достаточно кандидатов, то выходим
+        if (candidate_count >= count) {
+            break;
+        }
+        
+        // Cнижаем порог времени и пробуем снова
+        if (attempt == 0) {
+            min_age = 1;
+        } else if (attempt == 1) {
+            min_age = 0;
+        }
+    }
+    
+    if (candidate_count == 0) {
+        free(candidates);
+        log_warning("No eviction candidates found");
+        return 0;
+    }
+    
+    log_debug("Found %d eviction candidates (min_age=%ld)", candidate_count, min_age);
+    
+    // Сортируем по времени жизни
+    for (int i = 0; i < candidate_count - 1; i++) {
+        for (int j = i + 1; j < candidate_count; j++) {
+            if (candidates[j].age > candidates[i].age) {
+                EvictCandidate tmp = candidates[i];
+                candidates[i] = candidates[j];
+                candidates[j] = tmp;
+            }
+        }
+    }
+    
+    // Удаляем самые старые
+    int to_evict = (candidate_count < count) ? candidate_count : count;
+    
+    for (int i = 0; i < to_evict; i++) {
+        unsigned int index = candidates[i].index;
+        char* key = candidates[i].key_copy;
         
         pthread_rwlock_wrlock(&store->locks[index]);
         
         // Ищем запись в цепочке бакета
-        KVEntry* bucket_entry = store->buckets[index];
-        KVEntry* bucket_prev = NULL;
-        while (bucket_entry) {
-            if (bucket_entry == entry) {
-                if (bucket_prev) {
-                    bucket_prev->next = bucket_entry->next;
+        KVEntry* entry = store->buckets[index];
+        KVEntry* prev = NULL;
+        
+        while (entry) {
+            if (strcmp(entry->key, key) == 0) {
+                if (prev) {
+                    prev->next = entry->next;
                 } else {
-                    store->buckets[index] = bucket_entry->next;
+                    store->buckets[index] = entry->next;
                 }
                 
+                pthread_rwlock_unlock(&store->locks[index]);
+                pthread_mutex_lock(&store->lru_lock);
+                lru_remove_locked(store, entry);
+                pthread_mutex_unlock(&store->lru_lock);
+                
+                // Обновляем счётчики памяти
                 size_t freed = sizeof(KVEntry) + strlen(entry->key) + 1 + strlen(entry->value) + 1;
                 
                 pthread_mutex_lock(&store->memory_lock);
@@ -145,38 +219,32 @@ int kvstore_evict_lru(KVStore* store, int count) {
                 store->total_entries--;
                 pthread_mutex_unlock(&store->memory_lock);
                 
-                log_debug("Evicted key: %s (age: %lds)", entry->key, time(NULL) - entry->last_access);
-                
-                // Удаляем из LRU списка
-                if (entry->lru_prev) {
-                    entry->lru_prev->lru_next = entry->lru_next;
-                } else {
-                    store->lru_head = entry->lru_next;
-                }
-                
-                if (entry->lru_next) {
-                    entry->lru_next->lru_prev = entry->lru_prev;
-                } else {
-                    store->lru_tail = entry->lru_prev;
-                }
+                // log_debug("Evicted key: %s (age: %lds)", entry->key, candidates[i].age);
                 
                 free(entry->key);
                 free(entry->value);
                 free(entry);
                 
                 evicted++;
+                
+                free(candidates[i].key_copy);
                 break;
             }
             
-            bucket_prev = bucket_entry;
-            bucket_entry = bucket_entry->next;
+            prev = entry;
+            entry = entry->next;
         }
         
-        pthread_rwlock_unlock(&store->locks[index]);
-        entry = prev;
+        if (entry == NULL) {
+            pthread_rwlock_unlock(&store->locks[index]);
+            free(key);
+        }
     }
     
-    pthread_mutex_unlock(&store->lru_lock);
+    for (int i = to_evict; i < candidate_count; i++) {
+        free(candidates[i].key_copy);
+    }
+    free(candidates);
     
     if (evicted > 0) {
         log_info("LRU eviction: removed %d entries", evicted);
@@ -208,7 +276,10 @@ int kvstore_cleanup_expired(KVStore* store) {
                     store->buckets[i] = next;
                 }
                 
-                kvstore_lru_remove(store, entry);
+                pthread_rwlock_unlock(&store->locks[i]);
+                pthread_mutex_lock(&store->lru_lock);
+                lru_remove_locked(store, entry);
+                pthread_mutex_unlock(&store->lru_lock);
                 
                 size_t freed = sizeof(KVEntry) + strlen(entry->key) + 1 + strlen(entry->value) + 1;
                 
@@ -224,10 +295,15 @@ int kvstore_cleanup_expired(KVStore* store) {
                 free(entry);
                 
                 cleaned++;
-            } else {
-                prev = entry;
+                
+                pthread_rwlock_wrlock(&store->locks[i]);
+                
+                entry = store->buckets[i];
+                prev = NULL;
+                continue;
             }
             
+            prev = entry;
             entry = next;
         }
         
@@ -268,7 +344,7 @@ int kvstore_set(KVStore* store, const char* key, const char* value, int ttl) {
             entry->value = strdup(value);
             entry->expire_at = ttl > 0 ? time(NULL) + ttl : 0;
             
-            kvstore_lru_touch(store, entry);
+            kvstore_lru_touch(entry);
             
             pthread_rwlock_unlock(&store->locks[index]);
             return 0;
@@ -278,6 +354,8 @@ int kvstore_set(KVStore* store, const char* key, const char* value, int ttl) {
         entry = entry->next;
     }
     
+    pthread_rwlock_unlock(&store->locks[index]);
+    
     // Проверяем лимит памяти
     pthread_mutex_lock(&store->memory_lock);
     int64_t needed = store->used_memory + entry_size;
@@ -285,12 +363,13 @@ int kvstore_set(KVStore* store, const char* key, const char* value, int ttl) {
     
     // Если превышен лимит - вытесняем старые записи
     if (needed > store->max_memory) {
-        pthread_rwlock_unlock(&store->locks[index]);
-        
         // Вытесняем 5% от текущих записей или минимум 5 записей
         int to_evict = store->total_entries / 20;
         if (to_evict < 5) {
             to_evict = 5;
+        }
+        if (to_evict > 1000) {
+            to_evict = 1000;  // Не больше 1000 за раз
         }
 
         log_warning("Memory limit approaching, evicting %d entries", to_evict);
@@ -301,10 +380,10 @@ int kvstore_set(KVStore* store, const char* key, const char* value, int ttl) {
             log_error("Failed to evict entries, memory limit reached");
             return -1;
         }
-        
-        pthread_rwlock_wrlock(&store->locks[index]);
     }
 
+    pthread_rwlock_wrlock(&store->locks[index]);
+    
     pthread_mutex_lock(&store->memory_lock);
     store->used_memory += entry_size;
     store->total_entries++;
@@ -324,13 +403,22 @@ int kvstore_set(KVStore* store, const char* key, const char* value, int ttl) {
     if (prev) {
         prev->next = new_entry;
     } else {
-        store->buckets[index] = new_entry;
+        if (store->buckets[index]) {
+            KVEntry* temp = store->buckets[index];
+            while (temp->next) {
+                temp = temp->next;
+            }
+            temp->next = new_entry;
+        } else {
+            store->buckets[index] = new_entry;
+        }
     }
+    
+    pthread_rwlock_unlock(&store->locks[index]);
     
     // Добавляем в LRU список
     kvstore_lru_add(store, new_entry);
     
-    pthread_rwlock_unlock(&store->locks[index]);
     return 0;
 }
 
@@ -349,28 +437,11 @@ char* kvstore_get(KVStore* store, const char* key) {
                 return NULL;
             }
             
-            pthread_rwlock_unlock(&store->locks[index]);
-            pthread_rwlock_wrlock(&store->locks[index]);
+            kvstore_lru_touch(entry);
             
-            KVEntry* recheck = store->buckets[index];
-            while (recheck) {
-                if (recheck == entry && strcmp(recheck->key, key) == 0) {
-                    if (recheck->expire_at > 0 && time(NULL) >= recheck->expire_at) {
-                        pthread_rwlock_unlock(&store->locks[index]);
-                        return NULL;
-                    }
-                    
-                    kvstore_lru_touch(store, recheck);
-                    char* result = strdup(recheck->value);
-                    pthread_rwlock_unlock(&store->locks[index]);
-                    return result;
-                }
-
-                recheck = recheck->next;
-            }
-            
+            char* result = strdup(entry->value);
             pthread_rwlock_unlock(&store->locks[index]);
-            return NULL;
+            return result;
         }
         
         entry = entry->next;
@@ -399,6 +470,8 @@ int kvstore_del(KVStore* store, const char* key) {
                 store->buckets[index] = entry->next;
             }
             
+            pthread_rwlock_unlock(&store->locks[index]);
+            
             // Удаляем из LRU списка
             kvstore_lru_remove(store, entry);
             
@@ -413,7 +486,6 @@ int kvstore_del(KVStore* store, const char* key) {
             free(entry->value);
             free(entry);
             
-            pthread_rwlock_unlock(&store->locks[index]);
             return 1;
         }
 

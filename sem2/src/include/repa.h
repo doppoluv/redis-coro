@@ -108,6 +108,13 @@ typedef struct Server {
     volatile bool shutdown_requested;
 } Server;
 
+// Кандидат на вытеснение
+typedef struct {
+    char* key_copy;
+    unsigned int index;
+    time_t age;
+} EvictCandidate;
+
 int server_init(Server* server, ServerConfig* config);
 int server_start(Server* server);
 void server_shutdown(Server* server);
@@ -121,7 +128,7 @@ int kvstore_del(KVStore* store, const char* key);
 int kvstore_expire(KVStore* store, const char* key, int seconds);
 int kvstore_ttl(KVStore* store, const char* key);
 
-void kvstore_lru_touch(KVStore* store, KVEntry* entry);
+void kvstore_lru_touch(KVEntry* entry);
 void kvstore_lru_remove(KVStore* store, KVEntry* entry);
 void kvstore_lru_add(KVStore* store, KVEntry* entry);
 int kvstore_evict_lru(KVStore* store, int count);
