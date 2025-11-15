@@ -139,7 +139,11 @@ static void handle_client(Server* server, int fd) {
         // Отправляем все ответы
         if (response_count > 0) {
             if (response_count == 1) {
-                write(fd, response_buffer[0], strlen(response_buffer[0]));
+                ssize_t n = write(fd, response_buffer[0], strlen(response_buffer[0]));
+                if (n == -1) {
+                    log_fatal("write error");
+                    break;
+                }
                 free(response_buffer[0]);
             } else {
                 struct iovec iov[MAX_PIPELINE_RESPONSES];
