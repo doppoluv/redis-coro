@@ -53,6 +53,26 @@ static void* eviction_thread_func(void* arg) {
             log_warning("Memory usage high (%.1f%%), eviction of %d entries", usage_percent, to_evict);
             
             int evicted = kvstore_evict_lru(&server->store, to_evict);
+            
+            if (evicted > 0) {
+                pthread_mutex_lock(&server->stats.stats_lock);
+                server->stats.evictions += evicted;
+                pthread_mutex_unlock(&server->stats.stats_lock);
+            }
+        }
+        
+        // Если используется > 95%, агрессивное вытеснение
+        if (usage_percent > 95.0) {
+            // Вытесняем 20%
+            int to_evict = server->store.total_entries / 5;
+            if (to_evict < 20) {
+                to_evict = 20; // минимум 20
+            }
+
+            log_warning("Memory critically high (%.1f%%), aggressive eviction of %d entries", usage_percent, to_evict)
+            
+            int evicted = kvstore_evict_lru(&server->store, to_evict);
+            
             if (evicted > 0) {
                 pthread_mutex_lock(&server->stats.stats_lock);
                 server->stats.evictions += evicted;
