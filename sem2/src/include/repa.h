@@ -29,7 +29,7 @@ typedef struct {
     int eviction_interval;
 } ServerConfig;
 
-// Структура бакета 
+// Структура бакета
 typedef struct KVEntry {
     char* key;
     char* value;
@@ -48,7 +48,7 @@ typedef struct {
     int64_t used_memory;
     int64_t max_memory;
     pthread_mutex_t memory_lock;
-    
+
     // LRU список
     KVEntry* lru_head;
     KVEntry* lru_tail;
@@ -80,7 +80,7 @@ typedef struct {
     pthread_mutex_t stats_lock;
 } ServerStats;
 
-// Структура клиента 
+// Структура клиента
 typedef struct {
     int fd;
     bool authenticated;

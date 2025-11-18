@@ -112,7 +112,7 @@ static int parse_line(const char* line) {
         return 0;
     }
 
-    
+
 
     char* eq = strchr(buffer, '=');
     if (!eq) {
@@ -212,7 +212,7 @@ static int parse_line(const char* line) {
 
     if (does_variable_exist(var.name)) {
         ConfigVariable old = get_variable(var.name);
-        
+
         if (old.type == INTEGER) {
             free(old.data.integer);
         } else if (old.type == REAL) {
