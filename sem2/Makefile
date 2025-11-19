@@ -1,5 +1,5 @@
 CFLAGS = -Wall -Wextra -pthread -g -O2 -Isrc/include -D_GNU_SOURCE
-LDFLAGS = -pthread 
+LDFLAGS = -pthread
 
 TARGET_DIR = target
 

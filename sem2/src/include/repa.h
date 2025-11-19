@@ -11,9 +11,9 @@
 #define _GNU_SOURCE
 #endif
 
-#define MAX_WORKERS 64
+#define MAX_WORKERS 256
 #define HASH_TABLE_SIZE 1024
-#define MAX_CLIENTS 1000
+#define READ_BUFFER_SIZE 4096
 
 // Конфигурация сервера
 typedef struct {
@@ -84,7 +84,7 @@ typedef struct {
 typedef struct {
     int fd;
     bool authenticated;
-    char read_buffer[4096];
+    char read_buffer[READ_BUFFER_SIZE];
     int read_pos;
     int write_pos;
 } Client;

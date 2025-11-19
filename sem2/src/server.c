@@ -96,7 +96,11 @@ static void handle_client(Server* server, int fd) {
     while (!server->shutdown_requested) {
         pthread_testcancel();
 
-        ssize_t n = read(fd, client.read_buffer + client.read_pos, sizeof(client.read_buffer) - client.read_pos - 1);
+        if ((size_t)(sizeof(client.read_buffer) - client.read_pos) <= 1) {
+            log_warning("Client buffer full, closing fd=%d", fd);
+            break;
+        }
+        ssize_t n = read(fd, (void*)(client.read_buffer + client.read_pos), (size_t)(sizeof(client.read_buffer) - client.read_pos - 1));
 
         if (server->shutdown_requested) {
             break;
@@ -186,7 +190,7 @@ static void handle_client(Server* server, int fd) {
     log_info("Client disconnected: fd=%d", fd);
 }
 
-// Поточная функция 
+// Поточная функция
 static void* worker_thread(void* arg) {
     Server* server = (Server*)arg;
     WorkerCleanupData cleanup_data = {.client_fd = -1, .server = server};

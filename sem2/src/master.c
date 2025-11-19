@@ -27,7 +27,7 @@ static void print_usage(const char* prog_name) {
     printf("  --config <path>         (default: repa.conf)\n");
     printf("  --verbose               (default: false)\n");
     printf("  --max-memory-mb <num>   (default: 256)\n");
-    printf("  --workers <num>         (default: 4)\n");
+    printf("  --workers <num>         (default: 32)\n");
     printf("  --default-ttl <sec>     (default: 0 (no TTL))\n");
     printf("  --enable-eviction       (default: true)\n");
     printf("  --eviction-interval <s> (default: 10)\n");
@@ -36,7 +36,7 @@ static void print_usage(const char* prog_name) {
 static ServerConfig load_config(int argc, char** argv) {
     ServerConfig config = {
         .port = 23209,
-        .workers = 4,
+        .workers = 32,
         .max_memory_mb = 256,
         .default_ttl = 0,
         .log_level = "info",

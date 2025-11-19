@@ -129,7 +129,7 @@ int kvstore_evict_lru(KVStore* store, int count) {
     int candidate_count = 0;
 
     // Собираем кандидатов
-    time_t min_age = 5; 
+    time_t min_age = 5;
     for (int attempt = 0; attempt < 3 && candidate_count < count; attempt++) {
         for (int i = 0; i < HASH_TABLE_SIZE && candidate_count < count * 2; i++) {
             pthread_rwlock_rdlock(&store->locks[i]);
