@@ -1,0 +1,334 @@
+#define _DEFAULT_SOURCE
+#define _BSD_SOURCE
+
+#include "coroutine_pool.h"
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <assert.h>
+#include <sys/mman.h>
+#include <errno.h>
+
+#define DEFAULT_STACK_SIZE (5 * 1024 * 1024)
+#define DEFAULT_MAX_COROUTINES 1024
+
+__thread coro_t *current_coro = NULL;
+
+static void ready_queue_push(coro_sched_t *sched, coro_t *coro) {
+    coro->next = NULL;
+
+    if (sched->ready_tail) {
+        sched->ready_tail->next = coro;
+        sched->ready_tail = coro;
+    } else {
+        sched->ready_head = sched->ready_tail = coro;
+    }
+}
+
+static coro_t *ready_queue_pop(coro_sched_t *sched) {
+    coro_t *coro = sched->ready_head;
+
+    if (coro) {
+        sched->ready_head = coro->next;
+        if (!sched->ready_head) {
+            sched->ready_tail = NULL;
+        }
+
+        coro->next = NULL;
+    }
+
+    return coro;
+}
+
+static void remove_from_all_coros(coro_sched_t *sched, coro_t *coro) {
+    coro_t **ptr = &sched->all_coros;
+
+    // Ищем корутину в списке
+    while (*ptr) {
+        if (*ptr == coro) {
+            *ptr = coro->next;
+            return;
+        }
+        ptr = &(*ptr)->next;
+    }
+}
+
+// Освобождаем память завершенной корутины
+static void free_coroutine(coro_sched_t *sched, coro_t *coro) {
+    remove_from_all_coros(sched, coro);
+
+    if (coro->stack) {
+        if (munmap(coro->stack, coro->stack_size) == -1) {
+            perror("free_coroutine: munmap stack");
+        }
+    }
+
+    free(coro);
+
+    sched->num_coroutines--;
+}
+
+static void coro_wrapper(void) {
+    coro_t *coro = current_coro;
+    coro->func(coro->arg);
+    coro->state = CORO_EXITED;
+    setcontext(&coro->sched->main_ctx);
+}
+
+coro_sched_t *coro_sched_create(size_t max_coroutines, size_t stack_size) {
+    coro_sched_t *sched = mmap(NULL, sizeof(coro_sched_t), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (sched == MAP_FAILED) {
+        perror("coro_sched_create: mmap scheduler");
+        return NULL;
+    }
+
+    if (coro_sched_init(sched, max_coroutines, stack_size) != 0) {
+        munmap(sched, sizeof(coro_sched_t));
+        return NULL;
+    }
+
+    return sched;
+}
+
+int coro_sched_init(coro_sched_t *sched, size_t max_coroutines, size_t stack_size) {
+    memset(sched, 0, sizeof(coro_sched_t));
+    sched->max_coroutines = max_coroutines > 0 ? max_coroutines : DEFAULT_MAX_COROUTINES;
+    sched->default_stack_size = stack_size > 0 ? stack_size : DEFAULT_STACK_SIZE;
+    sched->next_id = 1;
+
+    return 0;
+}
+
+void coro_sched_shutdown(coro_sched_t *sched) {
+    if (!sched) {
+        return;
+    }
+
+    // Проходим по всем корутинам и освобождаем их
+    coro_t *coro = sched->all_coros;
+    while (coro) {
+        coro_t *next = coro->next;
+
+        if (coro->stack) {
+            if (munmap(coro->stack, coro->stack_size) == -1) {
+                perror("coro_sched_shutdown: munmap stack");
+            }
+        }
+
+        free(coro);
+
+        coro = next;
+    }
+
+    sched->all_coros = NULL;
+    sched->ready_head = sched->ready_tail = NULL;
+    sched->num_coroutines = 0;
+}
+
+void coro_sched_destroy(coro_sched_t *sched) {
+    if (!sched) {
+        return;
+    }
+
+    coro_sched_shutdown(sched);
+
+    if (munmap(sched, sizeof(coro_sched_t)) == -1) {
+        perror("coro_sched_destroy: munmap scheduler");
+    }
+}
+
+coro_t *coro_create(coro_sched_t *sched, coro_fn_t func, void *arg, size_t stack_size) {
+    if (!sched || !func) {
+        return NULL;
+    }
+
+    if (sched->num_coroutines >= sched->max_coroutines) {
+        fprintf(stderr, "coro_create: coroutine limit reached (%zu)\n", sched->max_coroutines);
+        return NULL;
+    }
+
+    coro_t *coro = malloc(sizeof(coro_t));
+    if (!coro) {
+        perror("coro_create: coroutine malloc");
+        return NULL;
+    }
+
+    volatile size_t actual_stack_size = stack_size > 0 ? stack_size : sched->default_stack_size;
+
+    coro->stack = mmap(NULL, actual_stack_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (coro->stack == MAP_FAILED) {
+        perror("coro_create: mmap stack");
+        free(coro);
+        return NULL;
+    }
+
+    coro->stack_size = actual_stack_size;
+    coro->func = func;
+    coro->arg = arg;
+    coro->id = sched->next_id++;
+    coro->sched = sched;
+    coro->state = CORO_READY;
+    coro->next = NULL;
+
+    if (getcontext(&coro->ctx) == -1) {
+        perror("coro_create: getcontext");
+        munmap(coro->stack, actual_stack_size);
+        free(coro);
+        return NULL;
+    }
+
+    coro->ctx.uc_stack.ss_sp = coro->stack;
+    coro->ctx.uc_stack.ss_size = actual_stack_size;
+    coro->ctx.uc_link = &sched->main_ctx;
+
+    makecontext(&coro->ctx, coro_wrapper, 0);
+
+    coro->next = sched->all_coros;
+    sched->all_coros = coro;
+    sched->num_coroutines++;
+
+    ready_queue_push(sched, coro);
+
+    return coro;
+}
+
+
+coro_t *coro_current(void) {
+    return current_coro;
+}
+
+
+uint64_t coro_id(coro_t *c) {
+    return c ? c->id : 0;
+}
+
+void sched(coro_t *coro) {
+    swapcontext(&coro->ctx, &coro->sched->main_ctx);
+}
+
+void cor_yield(void) {
+    coro_t *coro = current_coro;
+    if (!coro) {
+        return;
+    }
+
+    if (coro->state == CORO_RUNNING) {
+        coro->state = CORO_READY;
+        ready_queue_push(coro->sched, coro);
+    }
+
+    sched(coro);
+}
+
+void cor_exit(void) {
+    coro_t *coro = current_coro;
+    if (!coro) {
+        abort();
+    }
+
+    coro->state = CORO_EXITED;
+
+    setcontext(&coro->sched->main_ctx);
+
+    abort();
+}
+
+void cor_run(coro_sched_t *sched) {
+    if (!sched) {
+        return;
+    }
+
+    if (getcontext(&sched->main_ctx) == -1) {
+        perror("cor_run: getcontext");
+        return;
+    }
+
+    while (1) {
+        coro_t *coro = ready_queue_pop(sched);
+        if (!coro) {
+            break;
+        }
+
+        // Пропускаем завершённые корутины
+        if (coro->state == CORO_EXITED) {
+            continue;
+        }
+
+        current_coro = coro;
+        coro->state = CORO_RUNNING;
+
+        swapcontext(&sched->main_ctx, &coro->ctx);
+
+        current_coro = NULL;
+
+        // Если корутина завершилась, то освобождаем её
+        if (coro->state == CORO_EXITED) {
+            free_coroutine(sched, coro);
+        }
+    }
+}
+
+
+size_t cor_count_ready(coro_sched_t *sched) {
+    if (!sched) {
+        return 0;
+    }
+
+    size_t count = 0;
+    for (coro_t *c = sched->ready_head; c; c = c->next) {
+        count++;
+    }
+
+    return count;
+}
+
+
+size_t cor_count_waiting(coro_sched_t *sched) {
+    if (!sched) {
+        return 0;
+    }
+
+    size_t count = 0;
+    for (coro_t *c = sched->all_coros; c; c = c->next) {
+        if (c->state == CORO_WAITING) {
+            count++;
+        }
+    }
+
+    return count;
+}
+
+
+size_t cor_count_total(coro_sched_t *sched) {
+    return sched ? sched->num_coroutines : 0;
+}
+
+
+const char *coro_state_name(coro_t *c) {
+    if (!c) {
+        return "NULL";
+    }
+
+    switch (c->state) {
+        case CORO_READY: return "READY";
+        case CORO_RUNNING: return "RUNNING";
+        case CORO_WAITING: return "WAITING";
+        case CORO_EXITED: return "EXITED";
+        default: return "UNKNOWN";
+    }
+}
+
+
+void coro_dump_stats(coro_sched_t *sched) {
+    if (!sched) {
+        fprintf(stderr, "coro_dump_stats: sched is NULL\n");
+        return;
+    }
+
+    fprintf(stderr, "Coroutine scheduler statistics:\n");
+    fprintf(stderr, "   Maximum coroutines: %zu\n", sched->max_coroutines);
+    fprintf(stderr, "   Total coroutines: %zu\n", sched->num_coroutines);
+    fprintf(stderr, "   Ready coroutines: %zu\n", cor_count_ready(sched));
+    fprintf(stderr, "   Default stack size: %zu bytes\n", sched->default_stack_size);
+    fprintf(stderr, "   Next ID: %llu\n", (unsigned long long)sched->next_id);
+}
