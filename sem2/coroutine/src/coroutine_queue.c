@@ -1,11 +1,6 @@
 #include "coroutine_pool.h"
 #include <stdlib.h>
 
-struct cor_queue_t {
-    coro_t *head;
-    coro_t *tail;
-};
-
 cor_queue_t *cor_queue_create(void) {
     cor_queue_t *q = malloc(sizeof(cor_queue_t));
     if (q) {
