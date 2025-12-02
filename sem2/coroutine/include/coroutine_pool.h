@@ -21,6 +21,7 @@ enum coro_state {
     CORO_READY,
     CORO_RUNNING,
     CORO_WAITING,
+    CORO_SLEEPING,
     CORO_EXITED
 };
 
@@ -35,16 +36,19 @@ struct coro_t {
     coro_sched_t *sched;
     enum coro_state state;
     struct coro_t *next;
+    struct coro_t *ready_next;
 
     cor_queue_t *join_waiters;
     int detached;
+
+    uint64_t wake_time;
 };
 
 // Структура планировщика
 struct coro_sched_t {
     ucontext_t main_ctx;  // контекст планировщика
     coro_t *ready_head; // начало очереди
-    coro_t *ready_tail; // конец очереди 
+    coro_t *ready_tail; // конец очереди
     size_t max_coroutines;
     size_t default_stack_size;
     size_t num_coroutines;
@@ -116,6 +120,7 @@ void sched(coro_t *coro);
  * until all coroutines finish or an interruption occurs.
  */
 int cor_run(coro_sched_t *sched);
+size_t cor_count_sleeping(coro_sched_t *sched);
 
 /* Return the number of coroutines in different states (ready/waiting/finished) */
 size_t cor_count_ready(coro_sched_t *sched);
@@ -183,6 +188,8 @@ int cor_rwlock_destroy(cor_rwlock_t *rw);
  * Returns 0 — externally woken, 1 — timeout.
  */
 int cor_sleep_ms(unsigned int ms);
+int cor_process_sleeping(coro_sched_t *sched);
+uint64_t get_current_time_ms(void);
 
 /* Wake up one/all coroutines waiting on an object (opaque token).
  * Used to implement wait/notify pattern.

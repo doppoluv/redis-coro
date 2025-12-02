@@ -8,6 +8,7 @@
 #include <assert.h>
 #include <sys/mman.h>
 #include <errno.h>
+#include <unistd.h>
 
 #define DEFAULT_STACK_SIZE (5 * 1024 * 1024)
 #define DEFAULT_MAX_COROUTINES 1024
@@ -15,10 +16,10 @@
 __thread coro_t *current_coro = NULL;
 
 static void ready_queue_push(coro_sched_t *sched, coro_t *coro) {
-    coro->next = NULL;
+    coro->ready_next = NULL;
 
     if (sched->ready_tail) {
-        sched->ready_tail->next = coro;
+        sched->ready_tail->ready_next = coro;
         sched->ready_tail = coro;
     } else {
         sched->ready_head = sched->ready_tail = coro;
@@ -29,12 +30,12 @@ static coro_t *ready_queue_pop(coro_sched_t *sched) {
     coro_t *coro = sched->ready_head;
 
     if (coro) {
-        sched->ready_head = coro->next;
+        sched->ready_head = coro->ready_next;
         if (!sched->ready_head) {
             sched->ready_tail = NULL;
         }
 
-        coro->next = NULL;
+        coro->ready_next = NULL;
     }
 
     return coro;
@@ -197,6 +198,7 @@ coro_t *coro_create(coro_sched_t *sched, coro_fn_t func, void *arg, size_t stack
     coro->sched = sched;
     coro->state = CORO_READY;
     coro->next = NULL;
+    coro->ready_next = NULL;
     coro->join_waiters = NULL;
     coro->detached = 0;
 
@@ -275,8 +277,17 @@ int cor_run(coro_sched_t *sched) {
     }
 
     while (1) {
+        int retval = cor_process_sleeping(sched);
+        if (retval != CORO_SUCCESS) {
+            return retval;
+        }
+
         coro_t *coro = ready_queue_pop(sched);
         if (!coro) {
+            if (cor_count_sleeping(sched) > 0) {
+                usleep(1000);
+                continue;
+            }
             break;
         }
 
@@ -301,6 +312,20 @@ int cor_run(coro_sched_t *sched) {
     return CORO_SUCCESS;
 }
 
+size_t cor_count_sleeping(coro_sched_t *sched) {
+    if (!sched) {
+        return 0;
+    }
+
+    size_t count = 0;
+    for (coro_t *c = sched->all_coros; c; c = c->next) {
+        if (c->state == CORO_SLEEPING) {
+            count++;
+        }
+    }
+
+    return count;
+}
 
 size_t cor_count_ready(coro_sched_t *sched) {
     if (!sched) {
@@ -308,7 +333,7 @@ size_t cor_count_ready(coro_sched_t *sched) {
     }
 
     size_t count = 0;
-    for (coro_t *c = sched->ready_head; c; c = c->next) {
+    for (coro_t *c = sched->ready_head; c; c = c->ready_next) {
         count++;
     }
 
@@ -346,6 +371,7 @@ const char *coro_state_name(coro_t *c) {
         case CORO_READY: return "READY";
         case CORO_RUNNING: return "RUNNING";
         case CORO_WAITING: return "WAITING";
+        case CORO_SLEEPING: return "SLEEPING";
         case CORO_EXITED: return "EXITED";
         default: return "UNKNOWN";
     }
