@@ -12,9 +12,10 @@ extern "C" {
 typedef struct coro_t coro_t;
 typedef struct cor_queue_t cor_queue_t;
 typedef struct coro_sched_t coro_sched_t;
+typedef struct cor_io_reactor_t cor_io_reactor_t;
 typedef void (*coro_fn_t)(void *arg);
 
-extern __thread coro_t *current_coro;
+coro_t *coro_current(void);
 
 // Состояния корутины
 enum coro_state {
@@ -22,7 +23,17 @@ enum coro_state {
     CORO_RUNNING,
     CORO_WAITING,
     CORO_SLEEPING,
+    CORO_IO_WAIT,
     CORO_EXITED
+};
+
+// Типы ожидания
+enum coro_io_wait_type {
+    CORO_IO_NONE = 0,
+    CORO_IO_READ = 1,
+    CORO_IO_WRITE = 2,
+    CORO_IO_ACCEPT = 4,
+    CORO_IO_CONNECT = 8
 };
 
 // Структура корутины
@@ -42,6 +53,11 @@ struct coro_t {
     int detached;
 
     uint64_t wake_time;
+
+    int io_fd;
+    uint32_t io_events;
+    uint64_t io_timeout;
+    int io_result;
 };
 
 // Структура планировщика
@@ -54,6 +70,9 @@ struct coro_sched_t {
     size_t num_coroutines;
     uint64_t next_id;
     coro_t *all_coros;  // список всех корутин
+
+    cor_io_reactor_t *io_reactor;
+    int is_thread_local;
 };
 
 typedef struct cor_queue_t {
@@ -76,7 +95,10 @@ enum coro_error {
     CORO_ERROR_ALREADY_JOINED,   // уже joined
     CORO_ERROR_SYSTEM,           // системная ошибка
     CORO_ERROR_BUSY,             // мьютекс занят
-    CORO_ERROR_PERMISSION_DENIED // нет прав
+    CORO_ERROR_PERMISSION_DENIED,// нет прав
+    CORO_ERROR_TIMEOUT,          // таймаут истёк
+    CORO_ERROR_CLOSED,           // канал закрыт
+    CORO_ERROR_IO_ERROR          // ошибка IO
 };
 
 const char *coro_strerror(int error);
@@ -100,8 +122,8 @@ int coro_sched_shutdown(coro_sched_t *sched);
  */
 coro_t *coro_create(coro_sched_t *sched, coro_fn_t func, void *arg, size_t stack_size);
 
-/* Current coroutine (inside the executed function) */
-coro_t *coro_current(void);
+coro_sched_t *coro_sched_get_current(void);
+int coro_sched_set_current(coro_sched_t *sched);
 
 /* Unique coroutine ID (within the scheduler) */
 uint64_t coro_id(coro_t *c);
@@ -126,6 +148,7 @@ size_t cor_count_sleeping(coro_sched_t *sched);
 size_t cor_count_ready(coro_sched_t *sched);
 size_t cor_count_waiting(coro_sched_t *sched);
 size_t cor_count_total(coro_sched_t *sched);
+size_t cor_count_io_waiting(coro_sched_t *sched);
 
 /* -----------------------
    Synchronization primitives

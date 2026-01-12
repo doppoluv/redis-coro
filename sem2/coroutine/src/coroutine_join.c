@@ -1,10 +1,8 @@
 #include "coroutine_pool.h"
 #include <stdio.h>
 
-cor_queue_t *cor_queue_create(void);
-
 int cor_join(coro_t *target) {
-    coro_t *current = current_coro;
+    coro_t *current = coro_current();
 
     if (!current) {
         return CORO_ERROR_NOT_COROUTINE;

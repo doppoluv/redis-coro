@@ -1,6 +1,8 @@
 #ifndef REPA_H
 #define REPA_H
 
+#include "coroutine_pool.h"
+#include "coroutine_io.h"
 #include <pthread.h>
 #include <stdint.h>
 #include <time.h>
@@ -12,8 +14,9 @@
 #endif
 
 #define MAX_WORKERS 256
-#define HASH_TABLE_SIZE 1024
+#define HASH_TABLE_SIZE 131072
 #define READ_BUFFER_SIZE 4096
+#define MAX_COROS_PER_WORKER 1024
 
 // Конфигурация сервера
 typedef struct {
@@ -89,13 +92,21 @@ typedef struct {
     int write_pos;
 } Client;
 
-// Пул потоков
+// Воркер с корутинами
 typedef struct {
-    pthread_t threads[MAX_WORKERS];
+    pthread_t thread;
+    coro_sched_t* sched;
+    cor_io_reactor_t* reactor;
+    int worker_id;
+    struct Server* server;
+} CoroWorker;
+
+// Пул воркеров
+typedef struct {
+    CoroWorker workers[MAX_WORKERS];
     int count;
     int listen_fd;
     bool running;
-    pthread_mutex_t accept_lock;
 } WorkerPool;
 
 // Структура сервера

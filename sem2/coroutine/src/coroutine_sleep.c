@@ -9,7 +9,7 @@ uint64_t get_current_time_ms(void) {
 }
 
 int cor_sleep_ms(unsigned int ms) {
-    coro_t *coro = current_coro;
+    coro_t *coro = coro_current();
     if (!coro) {
         return CORO_ERROR_NOT_COROUTINE;
     }

@@ -12,36 +12,15 @@
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <netinet/tcp.h>
-
-#define MAX_PIPELINE_RESPONSES 100
+#include <fcntl.h>
 
 extern char* process_command(Server* server, Client* client, const char* buffer, int len);
 
 typedef struct {
-    int client_fd;
     Server* server;
-} WorkerCleanupData;
-
-// Функция очистки для потоков
-static void worker_cleanup(void* arg) {
-    WorkerCleanupData* data = (WorkerCleanupData*)arg;
-
-    log_debug("Worker cleanup: closing client fd=%d", data->client_fd);
-
-    // Закрываем клиентский сокет, если он открыт
-    if (data->client_fd > 0) {
-        close(data->client_fd);
-        data->client_fd = -1;
-    }
-
-    if (data->server) {
-        pthread_mutex_lock(&data->server->stats.stats_lock);
-        if (data->server->stats.current_connections > 0) {
-            data->server->stats.current_connections--;
-        }
-        pthread_mutex_unlock(&data->server->stats.stats_lock);
-    }
-}
+    cor_io_reactor_t* reactor;
+    int client_fd;
+} ClientContext;
 
 // Проверяем, является ли буфер полной RESP-командой
 static int is_complete_command(const char* buf, int len) {
@@ -81,36 +60,36 @@ static int is_complete_command(const char* buf, int len) {
 }
 
 // Функция обработки клиента
-static void handle_client(Server* server, int fd) {
-    Client client = {.fd = fd, .authenticated = false, .read_pos = 0};
-    log_info("Client connected: fd=%d", fd);
+static void handle_client(void* arg) {
+    ClientContext* ctx = (ClientContext*)arg;
+    Server* server = ctx->server;
+    cor_io_reactor_t* reactor = ctx->reactor;
+    int client_fd = ctx->client_fd;
+
+    Client client = {.fd = client_fd, .authenticated = false, .read_pos = 0, .write_pos = 0};
+
+    log_info("Client connected: fd=%d, coro=%lu", client_fd, coro_id(coro_current()));
 
     pthread_mutex_lock(&server->stats.stats_lock);
     server->stats.current_connections++;
     pthread_mutex_unlock(&server->stats.stats_lock);
 
-    // Буфер для накопления ответов
-    char* response_buffer[MAX_PIPELINE_RESPONSES];
-    int response_count = 0;
-
     while (!server->shutdown_requested) {
-        pthread_testcancel();
-
         if ((size_t)(sizeof(client.read_buffer) - client.read_pos) <= 1) {
-            log_warning("Client buffer full, closing fd=%d", fd);
-            break;
-        }
-        ssize_t n = read(fd, (void*)(client.read_buffer + client.read_pos), (size_t)(sizeof(client.read_buffer) - client.read_pos - 1));
-
-        if (server->shutdown_requested) {
+            log_warning("Client buffer full, closing fd=%d", client_fd);
             break;
         }
 
-        // Проверяем на ошибки чтения
-        if (n <= 0) {
-            if (n < 0 && errno == EINTR) {
-                continue;
+        ssize_t n = cor_read(reactor, client_fd, client.read_buffer + client.read_pos, sizeof(client.read_buffer) - client.read_pos - 1, 30000);
+
+        if (n < 0) {
+            if (errno == ETIMEDOUT) {
+                log_debug("Client timeout: fd=%d", client_fd);
             }
+            break;
+        }
+
+        if (n == 0) {
             break;
         }
 
@@ -120,8 +99,7 @@ static void handle_client(Server* server, int fd) {
         // log_debug("Received %zd bytes, buffer has %d bytes", n, client.read_pos);
 
         // Обрабатываем все доступные команды
-        response_count = 0;
-        while (client.read_pos > 0 && response_count < MAX_PIPELINE_RESPONSES) {
+        while (client.read_pos > 0) {
             int cmd_len = is_complete_command(client.read_buffer, client.read_pos);
 
             if (cmd_len == 0) {
@@ -132,47 +110,17 @@ static void handle_client(Server* server, int fd) {
 
             char* resp = process_command(server, &client, client.read_buffer, cmd_len);
             if (resp) {
-                response_buffer[response_count++] = resp;
+                ssize_t written = cor_write(reactor, client_fd, resp, strlen(resp), 30000);
+                if (written < 0) {
+                    free(resp);
+                    goto cleanup;
+                }
+                free(resp);
             }
 
             // Сдвигаем буфер после обработки команды
             memmove(client.read_buffer, client.read_buffer + cmd_len, client.read_pos - cmd_len);
             client.read_pos -= cmd_len;
-        }
-
-        // Отправляем все ответы
-        if (response_count > 0) {
-            if (response_count == 1) {
-                ssize_t n = write(fd, response_buffer[0], strlen(response_buffer[0]));
-                if (n == -1) {
-                    log_fatal("write error");
-                    break;
-                }
-                free(response_buffer[0]);
-            } else {
-                struct iovec iov[MAX_PIPELINE_RESPONSES];
-                size_t total_len = 0;
-
-                for (int i = 0; i < response_count; i++) {
-                    iov[i].iov_base = response_buffer[i];
-                    iov[i].iov_len = strlen(response_buffer[i]);
-                    total_len += iov[i].iov_len;
-                }
-
-                // log_debug("Sending batch of %d responses", response_count);
-
-                ssize_t written = writev(fd, iov, response_count);
-                if (written < 0) {
-                    log_error("writev failed: %s", strerror(errno));
-                }
-
-                // Освобождаем память
-                for (int i = 0; i < response_count; i++) {
-                    free(response_buffer[i]);
-                }
-            }
-
-            response_count = 0;
         }
 
         if (client.read_pos >= (int)sizeof(client.read_buffer) - 1) {
@@ -181,44 +129,41 @@ static void handle_client(Server* server, int fd) {
         }
     }
 
+cleanup:
     // Если вышли из цикла, значит соединение прервано
     pthread_mutex_lock(&server->stats.stats_lock);
-    server->stats.current_connections--;
+    if (server->stats.current_connections > 0) {
+        server->stats.current_connections--;
+    }
     pthread_mutex_unlock(&server->stats.stats_lock);
 
-    close(fd);
-    log_info("Client disconnected: fd=%d", fd);
+    cor_io_unregister(reactor, client_fd);
+    close(client_fd);
+    log_info("Client disconnected: fd=%d, coro=%lu", client_fd, coro_id(coro_current()));
+
+    free(ctx);
 }
 
-// Поточная функция
-static void* worker_thread(void* arg) {
-    Server* server = (Server*)arg;
-    WorkerCleanupData cleanup_data = {.client_fd = -1, .server = server};
+static void acceptor_coro(void* arg) {
+    CoroWorker* worker = (CoroWorker*)arg;
+    Server* server = worker->server;
+    cor_io_reactor_t* reactor = worker->reactor;
+    int listen_fd = server->workers.listen_fd;
 
-    pthread_cleanup_push(worker_cleanup, &cleanup_data);
-
-    log_info("Worker started: tid=%ld", pthread_self());
+    log_info("Acceptor started: worker=%d, coro=%lu", worker->worker_id, coro_id(coro_current()));
 
     while (!server->shutdown_requested) {
-        pthread_testcancel();
-
-        pthread_mutex_lock(&server->workers.accept_lock);
-
-        if (server->shutdown_requested) {
-            pthread_mutex_unlock(&server->workers.accept_lock);
-            break;
-        }
-
-        // Принимаем новое соединение
         struct sockaddr_in addr;
         socklen_t len = sizeof(addr);
-        int client_fd = accept(server->workers.listen_fd, (struct sockaddr*)&addr, &len);
 
-        pthread_mutex_unlock(&server->workers.accept_lock);
+        int client_fd = cor_accept(reactor, listen_fd, (struct sockaddr*)&addr, &len, 1000);
 
         // Проверяем на ошибки accept()
         if (client_fd < 0) {
-            if (errno == EINTR || errno == EAGAIN || errno == EBADF) {
+            if (errno == ETIMEDOUT) {
+                continue;
+            }
+            if (errno == EINTR || errno == EBADF) {
                 break;
             }
             continue;
@@ -228,17 +173,94 @@ static void* worker_thread(void* arg) {
         server->stats.total_connections++;
         pthread_mutex_unlock(&server->stats.stats_lock);
 
-        cleanup_data.client_fd = client_fd;
+        ClientContext* client_ctx = malloc(sizeof(ClientContext));
+        if (!client_ctx) {
+            log_error("Failed to allocate context");
+            close(client_fd);
+            continue;
+        }
 
-        // Обрабатываем клиента
-        handle_client(server, client_fd);
+        client_ctx->server = server;
+        client_ctx->reactor = reactor;
+        client_ctx->client_fd = client_fd;
 
-        cleanup_data.client_fd = -1;
+        coro_t* client_coro = coro_create(worker->sched, handle_client, client_ctx, 0);
+
+        if (!client_coro) {
+            log_error("Failed to create coroutine");
+            free(client_ctx);
+            close(client_fd);
+            continue;
+        }
+
+        log_debug("Created coroutine: coro=%lu for fd=%d", coro_id(client_coro), client_fd);
     }
 
-    log_info("Worker finished: tid=%ld", pthread_self());
+    log_info("Acceptor finished: worker=%d", worker->worker_id);
+}
 
-    pthread_cleanup_pop(1);
+static void* worker_thread(void* arg) {
+    CoroWorker* worker = (CoroWorker*)arg;
+    Server* server = worker->server;
+
+    log_info("Worker started: worker=%d, tid=%ld", worker->worker_id, pthread_self());
+
+    worker->sched = coro_sched_create(MAX_COROS_PER_WORKER, 0);
+    if (!worker->sched) {
+        log_fatal("Failed to create scheduler");
+        return NULL;
+    }
+
+    coro_sched_set_current(worker->sched);
+
+    worker->reactor = malloc(sizeof(cor_io_reactor_t));
+    if (!worker->reactor) {
+        log_error("Failed to allocate IO reactor");
+        coro_sched_destroy(worker->sched);
+        return NULL;
+    }
+
+    if (cor_io_reactor_init(worker->reactor, worker->sched, 1024) != CORO_SUCCESS) {
+        log_error("Failed to initialize IO reactor");
+        free(worker->reactor);
+        coro_sched_destroy(worker->sched);
+        return NULL;
+    }
+
+    if (cor_io_register(worker->reactor, server->workers.listen_fd, EPOLLIN) != CORO_SUCCESS) {
+        log_error("Failed to register listen socket");
+        cor_io_reactor_destroy(worker->reactor);
+        free(worker->reactor);
+        coro_sched_destroy(worker->sched);
+        return NULL;
+    }
+
+    coro_t* acceptor = coro_create(worker->sched, acceptor_coro, worker, 0);
+    if (!acceptor) {
+        log_error("Failed to create acceptor coroutine");
+        cor_io_reactor_destroy(worker->reactor);
+        free(worker->reactor);
+        coro_sched_destroy(worker->sched);
+        return NULL;
+    }
+
+    log_info("Worker initialized: worker=%d, max_coros=%d", worker->worker_id, MAX_COROS_PER_WORKER);
+
+    int result = cor_run(worker->sched);
+
+    log_info("Scheduler finished: worker=%d, result=%d", worker->worker_id, result);
+
+    // if (get_log_level() == LOG_DEBUG) {
+    //     coro_dump_stats(worker->sched);
+    // }
+
+    cor_io_unregister(worker->reactor, server->workers.listen_fd);
+    cor_io_reactor_destroy(worker->reactor);
+    free(worker->reactor);
+
+    coro_sched_destroy(worker->sched);
+
+    log_info("Worker finished: worker=%d", worker->worker_id);
 
     return NULL;
 }
@@ -290,12 +312,16 @@ int server_start(Server* server) {
 
     server->workers.listen_fd = fd;
     server->workers.running = true;
-    pthread_mutex_init(&server->workers.accept_lock, NULL);
 
     // Создаем рабочие потоки
     server->workers.count = server->config.workers;
     for (int i = 0; i < server->workers.count; i++) {
-        if (pthread_create(&server->workers.threads[i], NULL, worker_thread, server) != 0) {
+        server->workers.workers[i].worker_id = i;
+        server->workers.workers[i].server = server;
+        server->workers.workers[i].sched = NULL;
+        server->workers.workers[i].reactor = NULL;
+
+        if (pthread_create(&server->workers.workers[i].thread, NULL, worker_thread, &server->workers.workers[i]) != 0) {
             log_error("Failed to create worker %d", i);
             server->workers.count = i;
             return -1;
@@ -342,7 +368,7 @@ void server_shutdown(Server* server) {
 
     // Ожидаем завершения всех потоков сс таймаутом 5 секунд
     for (int i = 0; i < server->workers.count; i++) {
-        pthread_t tid = server->workers.threads[i];
+        pthread_t tid = server->workers.workers[i].thread;
         void* retval = NULL;
         int ret = pthread_timedjoin_np(tid, &retval, &timeout);
 
@@ -383,7 +409,6 @@ void server_shutdown(Server* server) {
 
 void server_destroy(Server* server) {
     kvstore_destroy(&server->store);
-    pthread_mutex_destroy(&server->workers.accept_lock);
     pthread_mutex_destroy(&server->stats.stats_lock);
     log_info("Server destroyed");
 }

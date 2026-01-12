@@ -25,7 +25,7 @@ int cor_sem_wait(cor_semaphore_t *s) {
         return CORO_ERROR_INVALID_ARG;
     }
 
-    coro_t *coro = current_coro;
+    coro_t *coro = coro_current();
     if (!coro) {
         return CORO_ERROR_NOT_COROUTINE;
     }
@@ -84,12 +84,12 @@ int cor_sem_post(cor_semaphore_t *s) {
         if (next->sched) {
             coro_t **tail = &next->sched->ready_tail;
             if (*tail) {
-                (*tail)->next = next;
+                (*tail)->ready_next = next;
             } else {
                 next->sched->ready_head = next;
             }
             *tail = next;
-            next->next = NULL;
+            next->ready_next = NULL;
         }
     } else {
         s->value++;
