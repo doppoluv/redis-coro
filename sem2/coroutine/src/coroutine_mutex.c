@@ -22,7 +22,7 @@ int cor_mutex_lock(cor_mutex_t *m) {
         return CORO_ERROR_INVALID_ARG;
     }
 
-    coro_t *coro = current_coro;
+    coro_t *coro = coro_current();
 
     if (!coro) {
         return CORO_ERROR_NOT_COROUTINE;
@@ -54,13 +54,14 @@ int cor_mutex_trylock(cor_mutex_t *m) {
         return CORO_ERROR_INVALID_ARG;
     }
 
-    if (!current_coro) {
+    coro_t *coro = coro_current();
+    if (!coro) {
         return CORO_ERROR_NOT_COROUTINE;
     }
 
     if (!m->locked) {
         m->locked = 1;
-        m->owner = current_coro;
+        m->owner = coro;
         return CORO_SUCCESS;
     }
 
@@ -72,7 +73,7 @@ int cor_mutex_unlock(cor_mutex_t *m) {
         return CORO_ERROR_INVALID_ARG;
     }
 
-    coro_t *coro = current_coro;
+    coro_t *coro = coro_current();
 
     if (!coro) {
         return CORO_ERROR_NOT_COROUTINE;
@@ -100,12 +101,12 @@ int cor_mutex_unlock(cor_mutex_t *m) {
         if (next->sched) {
             coro_t **tail = &next->sched->ready_tail;
             if (*tail) {
-                (*tail)->next = next;
+                (*tail)->ready_next = next;
             } else {
                 next->sched->ready_head = next;
             }
             *tail = next;
-            next->next = NULL;
+            next->ready_next = NULL;
         }
     } else {
         m->locked = 0;

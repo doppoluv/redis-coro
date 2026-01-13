@@ -38,9 +38,10 @@ static void* eviction_thread_func(void* arg) {
         int64_t used = server->store.used_memory;
         int64_t max = server->store.max_memory;
         double usage_percent = (double)used / max * 100.0;
+        uint64_t total_entries = server->store.total_entries;
         pthread_mutex_unlock(&server->store.memory_lock);
 
-        log_debug("Memory usage: %.1f%% (%ld / %ld bytes)", usage_percent, used, max);
+        log_debug("Memory usage: %.1f%% (%ld / %ld bytes), entries: %lu", usage_percent, used, max, total_entries);
 
         // Если используется > 80%, то запускаем вытеснение
         if (usage_percent > 80.0) {

@@ -25,7 +25,7 @@ int cor_rwlock_rdlock(cor_rwlock_t *rw) {
         return CORO_ERROR_INVALID_ARG;
     }
 
-    coro_t *coro = current_coro;
+    coro_t *coro = coro_current();
     if (!coro) {
         return CORO_ERROR_NOT_COROUTINE;
     }
@@ -71,7 +71,7 @@ int cor_rwlock_wrlock(cor_rwlock_t *rw) {
         return CORO_ERROR_INVALID_ARG;
     }
 
-    coro_t *coro = current_coro;
+    coro_t *coro = coro_current();
     if (!coro) {
         return CORO_ERROR_NOT_COROUTINE;
     }
@@ -135,12 +135,12 @@ int cor_rwlock_unlock(cor_rwlock_t *rw) {
             if (w->sched) {
                 coro_t **tail = &w->sched->ready_tail;
                 if (*tail) {
-                    (*tail)->next = w;
+                    (*tail)->ready_next = w;
                 } else {
                     w->sched->ready_head = w;
                 }
                 *tail = w;
-                w->next = NULL;
+                w->ready_next = NULL;
             }
         }
 
@@ -164,12 +164,12 @@ int cor_rwlock_unlock(cor_rwlock_t *rw) {
             if (w->sched) {
                 coro_t **tail = &w->sched->ready_tail;
                 if (*tail) {
-                    (*tail)->next = w;
+                    (*tail)->ready_next = w;
                 } else {
                     w->sched->ready_head = w;
                 }
                 *tail = w;
-                w->next = NULL;
+                w->ready_next = NULL;
             }
         } else if (!cor_queue_empty(rw->r_waiters)) {
             // Будим всех читателей
@@ -186,12 +186,12 @@ int cor_rwlock_unlock(cor_rwlock_t *rw) {
                 if (r->sched) {
                     coro_t **tail = &r->sched->ready_tail;
                     if (*tail) {
-                        (*tail)->next = r;
+                        (*tail)->ready_next = r;
                     } else {
                         r->sched->ready_head = r;
                     }
                     *tail = r;
-                    r->next = NULL;
+                    r->ready_next = NULL;
                 }
             }
         }

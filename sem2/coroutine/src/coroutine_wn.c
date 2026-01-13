@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 
-#define WAIT_TABLE_SIZE 256
+#define WAIT_TABLE_SIZE 8192
 
 // Элемент хэш таблицы
 typedef struct wait_entry_t {
@@ -54,7 +54,7 @@ static cor_queue_t *get_wait_queue(cor_wait_token_t token, int create) {
 }
 
 int cor_wait_on(cor_wait_token_t token) {
-    coro_t *coro = current_coro;
+    coro_t *coro = coro_current();
     if (!coro) {
         return CORO_ERROR_NOT_COROUTINE;
     }
@@ -97,12 +97,12 @@ int cor_notify_one(cor_wait_token_t token) {
     if (coro->sched) {
         coro_t **tail = &coro->sched->ready_tail;
         if (*tail) {
-            (*tail)->next = coro;
+            (*tail)->ready_next = coro;
         } else {
             coro->sched->ready_head = coro;
         }
         *tail = coro;
-        coro->next = NULL;
+        coro->ready_next = NULL;
     }
 
     return CORO_SUCCESS;
@@ -130,12 +130,12 @@ int cor_notify_all(cor_wait_token_t token) {
         if (coro->sched) {
             coro_t **tail = &coro->sched->ready_tail;
             if (*tail) {
-                (*tail)->next = coro;
+                (*tail)->ready_next = coro;
             } else {
                 coro->sched->ready_head = coro;
             }
             *tail = coro;
-            coro->next = NULL;
+            coro->ready_next = NULL;
         }
     }
 

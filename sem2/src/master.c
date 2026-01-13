@@ -208,6 +208,7 @@ int main(int argc, char** argv) {
     log_info("Eviction: enabled=%s, interval=%ds", config.enable_eviction ? "yes" : "no", config.eviction_interval);
     log_info("Auth: user=%s", config.default_user);
 
+    signal(SIGPIPE, SIG_IGN);
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
     signal(SIGQUIT, signal_handler);

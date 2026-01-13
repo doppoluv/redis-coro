@@ -2,6 +2,7 @@
 #define _BSD_SOURCE
 
 #include "coroutine_pool.h"
+#include "coroutine_io.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -13,7 +14,22 @@
 #define DEFAULT_STACK_SIZE (5 * 1024 * 1024)
 #define DEFAULT_MAX_COROUTINES 1024
 
-__thread coro_t *current_coro = NULL;
+static __thread coro_sched_t *scheduler = NULL;
+static __thread coro_t *current_coro = NULL;
+
+coro_sched_t *coro_sched_get_current(void) {
+    return scheduler;
+}
+
+int coro_sched_set_current(coro_sched_t *sched) {
+    if (scheduler != NULL && scheduler != sched) {
+        return CORO_ERROR_BUSY;
+    }
+
+    scheduler = sched;
+
+    return CORO_SUCCESS;
+}
 
 static void ready_queue_push(coro_sched_t *sched, coro_t *coro) {
     coro->ready_next = NULL;
@@ -117,6 +133,8 @@ int coro_sched_init(coro_sched_t *sched, size_t max_coroutines, size_t stack_siz
     sched->max_coroutines = max_coroutines > 0 ? max_coroutines : DEFAULT_MAX_COROUTINES;
     sched->default_stack_size = stack_size > 0 ? stack_size : DEFAULT_STACK_SIZE;
     sched->next_id = 1;
+    sched->io_reactor = NULL;
+    sched->is_thread_local = 0;
 
     return CORO_SUCCESS;
 }
@@ -201,6 +219,10 @@ coro_t *coro_create(coro_sched_t *sched, coro_fn_t func, void *arg, size_t stack
     coro->ready_next = NULL;
     coro->join_waiters = NULL;
     coro->detached = 0;
+    coro->io_fd = -1;
+    coro->io_events = 0;
+    coro->io_timeout = 0;
+    coro->io_result = 0;
 
     if (getcontext(&coro->ctx) == -1) {
         perror("coro_create: getcontext");
@@ -272,11 +294,23 @@ int cor_run(coro_sched_t *sched) {
         return CORO_ERROR_INVALID_ARG;
     }
 
+    coro_sched_set_current(sched);
+
     if (getcontext(&sched->main_ctx) == -1) {
         return CORO_ERROR_SYSTEM;
     }
 
     while (1) {
+        if (sched->io_reactor) {
+            int io_timeout = 1;
+
+            if (sched->ready_head) {
+                io_timeout = 0;
+            }
+
+            cor_io_poll(sched->io_reactor, io_timeout);
+        }
+
         int retval = cor_process_sleeping(sched);
         if (retval != CORO_SUCCESS) {
             return retval;
@@ -284,7 +318,7 @@ int cor_run(coro_sched_t *sched) {
 
         coro_t *coro = ready_queue_pop(sched);
         if (!coro) {
-            if (cor_count_sleeping(sched) > 0) {
+            if (cor_count_sleeping(sched) > 0 || cor_count_io_waiting(sched) > 0) {
                 usleep(1000);
                 continue;
             }
@@ -320,6 +354,21 @@ size_t cor_count_sleeping(coro_sched_t *sched) {
     size_t count = 0;
     for (coro_t *c = sched->all_coros; c; c = c->next) {
         if (c->state == CORO_SLEEPING) {
+            count++;
+        }
+    }
+
+    return count;
+}
+
+size_t cor_count_io_waiting(coro_sched_t *sched) {
+    if (!sched) {
+        return 0;
+    }
+
+    size_t count = 0;
+    for (coro_t *c = sched->all_coros; c; c = c->next) {
+        if (c->state == CORO_IO_WAIT) {
             count++;
         }
     }
@@ -372,6 +421,7 @@ const char *coro_state_name(coro_t *c) {
         case CORO_RUNNING: return "RUNNING";
         case CORO_WAITING: return "WAITING";
         case CORO_SLEEPING: return "SLEEPING";
+        case CORO_IO_WAIT: return "IO_WAIT";
         case CORO_EXITED: return "EXITED";
         default: return "UNKNOWN";
     }
@@ -384,8 +434,11 @@ int coro_dump_stats(coro_sched_t *sched) {
 
     fprintf(stderr, "Coroutine scheduler statistics:\n");
     fprintf(stderr, "   Maximum coroutines: %zu\n", sched->max_coroutines);
-    fprintf(stderr, "   Total coroutines: %zu\n", sched->num_coroutines);
+    fprintf(stderr, "   Total coroutines: %zu\n", cor_count_total(sched));
     fprintf(stderr, "   Ready coroutines: %zu\n", cor_count_ready(sched));
+    fprintf(stderr, "   Waiting coroutines: %zu\n", cor_count_waiting(sched));
+    fprintf(stderr, "   Sleeping coroutines: %zu\n", cor_count_sleeping(sched));
+    fprintf(stderr, "   IO waiting coroutines: %zu\n", cor_count_io_waiting(sched));
     fprintf(stderr, "   Default stack size: %zu bytes\n", sched->default_stack_size);
     fprintf(stderr, "   Next ID: %llu\n", (unsigned long long)sched->next_id);
 

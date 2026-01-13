@@ -5,6 +5,8 @@
 #include <time.h>
 #include <stdio.h>
 
+const int MAX_EVICT_PER_BATCH = 100000;
+
 // Вычисление хэша
 static unsigned int hash(const char* key) {
     unsigned int hash = 23209;
@@ -117,10 +119,14 @@ int kvstore_evict_lru(KVStore* store, int count) {
         return 0;
     }
 
+    if (count > MAX_EVICT_PER_BATCH) {
+        count = MAX_EVICT_PER_BATCH;
+    }
+
     int evicted = 0;
     time_t now = time(NULL);
 
-    EvictCandidate* candidates = malloc(count * 2 * sizeof(EvictCandidate));
+    EvictCandidate* candidates = malloc(count * sizeof(EvictCandidate));
     if (!candidates) {
         log_error("Failed to allocate candidates array");
         return 0;
@@ -130,40 +136,68 @@ int kvstore_evict_lru(KVStore* store, int count) {
 
     // Собираем кандидатов
     time_t min_age = 5;
-    for (int attempt = 0; attempt < 3 && candidate_count < count; attempt++) {
-        for (int i = 0; i < HASH_TABLE_SIZE && candidate_count < count * 2; i++) {
-            pthread_rwlock_rdlock(&store->locks[i]);
+    time_t max_age = 0;
 
-            KVEntry* entry = store->buckets[i];
-            while (entry && candidate_count < count * 2) {
-                time_t age = now - entry->last_access;
+    int buckets_to_sample = HASH_TABLE_SIZE / 10; // 10%
+    int step = HASH_TABLE_SIZE / buckets_to_sample;
 
-                if (age >= min_age) {
-                    candidates[candidate_count].key_copy = strdup(entry->key);
-                    if (candidates[candidate_count].key_copy) {
-                        candidates[candidate_count].index = i;
-                        candidates[candidate_count].age = age;
-                        candidate_count++;
+    for (int i = 0; i < HASH_TABLE_SIZE && candidate_count < count * 2; i += step) {
+        if (pthread_rwlock_tryrdlock(&store->locks[i]) != 0) {
+            continue;
+        }
+
+        KVEntry* entry = store->buckets[i];
+        int entries_from_bucket = 0;
+
+        while (entry && entries_from_bucket < 10) { // максимум 10 элементов из бакета
+            time_t age = now - entry->last_access;
+
+            if (age >= min_age) {
+                if (candidate_count < count || age > max_age) {
+                    char* key_copy = strdup(entry->key);
+                    if (key_copy) {
+                        if (candidate_count < count) {
+                            candidates[candidate_count].key_copy = key_copy;
+                            candidates[candidate_count].index = i;
+                            candidates[candidate_count].age = age;
+
+                            if (age < max_age || candidate_count == 0) {
+                                max_age = age;
+                            }
+
+                            candidate_count++;
+                        } else {
+                            int min_idx = 0;
+                            time_t min = candidates[0].age;
+                            for (int j = 1; j < count; j++) {
+                                if (candidates[j].age < min) {
+                                    min = candidates[j].age;
+                                    min_idx = j;
+                                }
+                            }
+
+                            free(candidates[min_idx].key_copy);
+                            candidates[min_idx].key_copy = key_copy;
+                            candidates[min_idx].index = i;
+                            candidates[min_idx].age = age;
+
+                            max_age = min;
+                            for (int j = 0; j < count; j++) {
+                                if (candidates[j].age < max_age) {
+                                    max_age = candidates[j].age;
+                                }
+                            }
+                        }
+
+                        entries_from_bucket++;
                     }
                 }
-
-                entry = entry->next;
             }
 
-            pthread_rwlock_unlock(&store->locks[i]);
+            entry = entry->next;
         }
 
-        // Если нашли достаточно кандидатов, то выходим
-        if (candidate_count >= count) {
-            break;
-        }
-
-        // Cнижаем порог времени и пробуем снова
-        if (attempt == 0) {
-            min_age = 1;
-        } else if (attempt == 1) {
-            min_age = 0;
-        }
+        pthread_rwlock_unlock(&store->locks[i]);
     }
 
     if (candidate_count == 0) {
@@ -174,25 +208,14 @@ int kvstore_evict_lru(KVStore* store, int count) {
 
     log_debug("Found %d eviction candidates (min_age=%ld)", candidate_count, min_age);
 
-    // Сортируем по времени жизни
-    for (int i = 0; i < candidate_count - 1; i++) {
-        for (int j = i + 1; j < candidate_count; j++) {
-            if (candidates[j].age > candidates[i].age) {
-                EvictCandidate tmp = candidates[i];
-                candidates[i] = candidates[j];
-                candidates[j] = tmp;
-            }
-        }
-    }
-
-    // Удаляем самые старые
-    int to_evict = (candidate_count < count) ? candidate_count : count;
-
-    for (int i = 0; i < to_evict; i++) {
+    for (int i = 0; i < candidate_count; i++) {
         unsigned int index = candidates[i].index;
         char* key = candidates[i].key_copy;
 
-        pthread_rwlock_wrlock(&store->locks[index]);
+        if (pthread_rwlock_trywrlock(&store->locks[index]) != 0) {
+            free(candidates[i].key_copy);
+            continue;
+        }
 
         // Ищем запись в цепочке бакета
         KVEntry* entry = store->buckets[index];
@@ -241,9 +264,6 @@ int kvstore_evict_lru(KVStore* store, int count) {
         }
     }
 
-    for (int i = to_evict; i < candidate_count; i++) {
-        free(candidates[i].key_copy);
-    }
     free(candidates);
 
     if (evicted > 0) {
