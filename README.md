@@ -15,6 +15,8 @@
 
 ### Семестр 2. In-memory key-value хранилище (lab5 - lab7)
 
+[README](https://github.com/doppoluv/redis-coro/tree/main/sem2#readme)
+
 В этом проекте вы:
 
 1. Разработаете **in-memory key-value хранилище**, работающее по протоколу RESP.
